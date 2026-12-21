@@ -461,11 +461,81 @@ scan_double_string() {
 	return 1
 }
 
+scan_toml_literal_string() {
+	P_POS=$((P_POS + 1))
+	local -a parts=()
+	local ch
+	while ((P_POS < P_LEN)); do
+		ch=${P_S:P_POS:1}
+		if [[ $ch == "'" ]]; then
+			P_POS=$((P_POS + 1))
+			local IFS=""
+			STR_OUT="${parts[*]}"
+			return 0
+		fi
+		if [[ $ch == $'\n' || $ch == $'\r' ]]; then
+			P_ERR="unterminated literal string"
+			return 1
+		fi
+		parts+=("$ch")
+		P_POS=$((P_POS + 1))
+	done
+	P_ERR="unterminated literal string"
+	return 1
+}
 
+scan_yaml_single_string() {
+	P_POS=$((P_POS + 1))
+	local -a parts=()
+	local ch next
+	while ((P_POS < P_LEN)); do
+		ch=${P_S:P_POS:1}
+		if [[ $ch == '"' ]]; then
+			next=${P_S:P_POS+1:1}
+			if [[ $next == "'" ]]; then
+				parts+=("'")
+				P_POS=$((P_POS + 2))
+				continue
+			fi
+			P_POS=$((P_POS + 1))
+			local IFS=""
+			STR_OUT="${parts[*]}"
+			return 0
+		fi
+		parts+=("$ch")
+		P_POS=$((P_POS + 1))
+	done
+	P_ERR="unterminated single-quoted string"
+	return 1
+}
 
+json_skip_ws() {
+	local c
+	while ((P_POS < P_LEN)); do
+		c=${P_S:P_POS:1}
+		case $c in
+		'  '  | $'\t' | $'\n' | $'\r') P_POS=$((P_POS + 1)) ;;
+		*) break ;;
+		esac
+	done
+}
 
+parse_json_value() {
+	local parent=$1 label=$2 c node key idx tok rest
+	json_skip_ws
+	if ((P_POS >= P_LEN)); then
+		P_ERR="unexpected end of input"
+		return 1
+	fi
+	c=${P_S:P_POS:1}
+	case $c in
+	'{')
+		new_node "$label" object "" "" "$parent"
+		node=$NEW_ID
+		P_POS=$((P_POS + 1))
+		json_skip_ws
 
-
+}
 
 
 
