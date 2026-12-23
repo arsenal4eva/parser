@@ -534,14 +534,191 @@ parse_json_value() {
 		node=$NEW_ID
 		P_POS=$((P_POS + 1))
 		json_skip_ws
-
+		if [[ ${P_S:P_POS:1} == "}" ]]; then
+			P_POS=$((P_POS + 1))
+			return 0
+		fi
+		while :; do
+			json_skip_ws
+			if [[ ${P_S:P_POS:1} != '"' ]]; then
+				P_ERR="expected string key in object"
+				return 1
+			fi
+			scan_double_string || return 1
+			key=$STR_OUT
+			json_skip_ws
+			if [[ ${P_S:P_POS:1} != ':' ]]; then
+				P_ERR="expected ':' after object key"
+				return 1
+			fi
+			P_POS=$((P_POS + 1))
+			parse_json_value "$node" "$key" || return 1
+			json_skip_ws
+			c=${P_S:P_POS:1}
+			if [[ $c == ',' ]]; then
+				P_POS=$((P_POS + 1))
+				continue
+			elif [[ $c == '}' ]]; then
+				P_POS=$((P_POS + 1))
+				return 0
+			else
+				P_ERR="expected ',' or '}' in object"
+				return 1
+			fi
+		done
+		;;
+	'[')
+		new_node "$label" array "" "" "$parent"
+		node=$NEW_ID
+		P_POS=$((P_POS + 1))
+		json_skip_ws
+		if [[ ${P_S:P_POS:1} == ']' ]]; then
+			P_POS=$((P_POS + 1))
+			return 0
+		fi
+		idx=0
+		while :; do
+			parse_json_value "$node" "[$idx]" || return 1
+			idx=$((idx + 1))
+			json_skip_ws
+			c=${P_S:P_POS:1}
+			if [[ $c == ',' ]]; then
+				P_POS=$((P_POS + 1))
+				continue
+			elif [[ $c == ']' ]]; then
+				P_POS=$((P_POS + 1))
+				return 0
+			else
+				P_ERR="expected ',' or ']' in array"
+				return 1
+			fi
+		done
+		;;
+	'"')
+		scan_double_string || return 1
+		new_node "$label" scalar "$STR_OUT" string "$parent"
+		;;
+	t)
+		if [[ ${P_S:P_POS:4} == true ]]; then
+			P_POS=$((P_POS + 4))
+			new_node "$label" scalar "true" bool "$parent"
+		else
+			P_ERR="invalid literal"
+			return 1
+		fi
+		;;
+	f)
+		if [[ ${P_S:P_POS:5} == false ]]; then
+			P_POS=$((P_POS + 5))
+			new_node "$label" scalar "false" bool "$parent"
+		else
+			P_ERR="invalid literal"
+			return 1
+		fi
+		;;
+	n)
+		if [[ ${P_S:P_POS:4} == null ]]; then
+			P_POS=$((P_POS + 4))
+			new_node "$label" scalar "null" null "$parent"
+		else
+			P_ERR="invalid literal"
+			return 1
+		fi
+		;;
+	*)
+		rest=${P_S:P_POS}
+		if [[ $rest =~ ^-?(0|[1-9][0-9]*)(\.[0-9+)?([eE][+-]?[0-9]+)? ]]; then
+			tok=${BASH_REMATCH[0]}
+			P_POS=$((P_POS + ${#tok}))
+			new_node "$label" scalar "$tok" number "$parent"
+		else
+			P_ERR="invalid JSON value near: ${rest:0:20}"
+			return 1
+		fi
+		;;
+	esac
+	return 0
 }
 
+parse_json() {
+	P_S=$1
+	P_POS=0
+	P_LEN=${#P_S}
+	P_ERR=""
+	parse_json_value -1 "" || return 1
+	json_skip_ws
+	if ((P_POS < P_LEN)); then
+		P_ERR="unexpected trailing content after JSON value"
+		return 1
+	fi
+	return 0
+}
 
+T_KEYS=()
+TCH=-1
 
+t_skip_spaces() {
+	local c
+	while ((P_POS < P_LEN)); do
+		c=${P_S:P_POS:1}
+		case $c in
+		' ' | $'\t') P_POS=$((P_POS + 1)) ;;
+		*) break ;;
+		esac
+	done
+}
 
+t_skip_ws_comments() {
+	local c
+	while ((P_POS < P_LEN)); do
+		c=${P_S:P_POS:1}
+		case $c in
+		' ' | $'\t' | $'\n' | $'\r') P_POS=$((P_POS + 1)) ;;
+		'#')
+			while ((P_POS < P_LEN)) && [[ ${P_S:P_POS:1} != $'\n' ]]; do
+				P_POS=$((P_POS + 1))
+			done
+			;;
+		*) break ;;
+		esac
+	done
+}
 
+toml_parse_key_path() {
+	T_KEYS=()
+	local c rest seg
+	while :; do
+		t_skip_spaces
+		c=${P_S:P_POS:1}
+		if [[ $c == '"' ]]; then
+			scan_double_string || return 1
+			seg=$STR_OUT
+		elif [[ $c == "'" ]]; then
+			scan_toml_literal_string || return 1
+			seg=$STR_OUT
+		else
+			rest=${P_S:P_POS}
+			if [[ ! $rest =~ ^[A-Za-z0-9_-]+ ]]; then
+				P_ERR="expected TOML key"
+				return 1
+			fi
+			seg=${BASH_REMATCH[0]}
+			P_POS=$((P_POS + ${#seg}))
+		fi
+		T_KEYS+=("$seg")
+		t_skip_spaces
+		if [[ ${P_S:P_POS:1} == '.' ]]; then
+			P_POS=$((P_POS + 1))
+			continue
+		fi
+		break
+	done
+	return 0
+}
 
+toml_table_child() {
+	local parent=$1 key=$2 kind last
+}
 
 
 
