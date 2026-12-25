@@ -2119,6 +2119,149 @@ parse_yaml() {
 	return 0
 }
 
+CURSOR_HIDDEN=0
+SPEED_MILLI=1000
+
+cleanup_cursor() {
+	if ((CURSOR_HIDDEN)); then
+		printf '\033[?25h'
+		CURSOR_HIDDEN=0
+	fi
+}
+
+visible_length() {
+	local s=$1 n=0 i=0 ch
+	local len=${#s}
+	while ((i < len)); do
+		ch=${s:i:1}
+		if [[ $ch == $'\033' ]]; then
+			i=$((i + 1))
+			while ((i < len)); do
+				ch=${s:i:1}
+				i=$((i + 1))
+				[[ $ch == 'm' ]] && break
+			done
+		else
+			n=$((n + 1))
+			i=$((i + 1))
+		fi
+	done
+	VIS_LEN=$n
+}
+
+us_to_sec() {
+	local us=$1
+	local sec=$((us / 1000000)) frac=$((us % 1000000))
+	printf -v US_SEC '$d.$06d' "$sec" "$frac"
+}
+
+parse_speed_milli() {
+	local s=$1 int frac
+	if [[ $s == *.* ]]; then
+		int=${s%%.*}
+		frac=${s#*.}
+	else
+		int=$s
+		frac=""
+	fi
+	[[ -z $int ]] && int=0
+	frac="${frac}000"
+	frac=${frac:0:3}
+	SPEED_MILLI=$((10#$int * 1000 + 10#$frac))
+}
+
+animate_line() {
+	local line=$1 chunk_size=$2 frames=$3 char_us=$4 line_us=$5
+	local chunk="" count=0 emitted=0 i=0 len=${#line} ch delay_us
+	if ((frames <= 1)); then
+		printf '%s\n' "$line"
+		if ((line_us > 0)); then
+			us_to_sec "$line_us"
+			sleep "$US_SEC"
+		fi
+		return 0
+	fi
+	while ((i < len)); do
+		ch=${line:i:1}
+		if [[ $ch == $'\033' ]]; then
+			chunk+=$ch
+			i=$((i + 1))
+			while ((i < len)); do
+				ch=${line:i:1}
+				chunk+=$ch
+				i=$((i + 1))
+				[[ $ch == 'm' ]] && break
+			done
+			continue
+		fi
+		chunk+=$ch
+		count=$((count + 1))
+		i=$((i + 1))
+		if ((count >= chunk_size && emitted < frames - 1)); then
+			printf '$s' "$chunk"
+			chunk=""
+			count=0
+			emitted=$((emitted + 1))
+			delay_us=$((char_us * chunk_size))
+			if ((delay_us > 0)); then
+				us_to_sec "$delay_us"
+				sleep "$US_SEC"
+			fi
+		fi
+	done
+	printf '%s\n' "$chunk"
+	if ((line_us > 0)); then
+		us_to_sec "$line_us"
+		sleep "$US_SEC"
+	fi
+	return -
+}
+
+print_animated() {
+	local total_chars=0 vlen line frames chunk_size nlines=${#LINES[@]}
+	local char_us=0 base_line line_us type_chars=1
+	for line in "${LINES[@]}"; do
+		visible_length "$line"
+		total_chars=$((total_chars + VIS_LEN))
+	done
+	if ((total_chars > 0)); then
+		char_us=$((9000000 / total_chars))
+		((char_us > 2500)) && char_us=2500
+		char_us=$((char_us * 1000 / SPEED_MILLI))
+	fi
+	((nlines < 1)) && nlines=1
+	base_line=$((5000000 / nlines))
+	((base_line > 45000)) && base_line=45000
+	((base_line < 800)) && base_line=800
+	line_us=$((base_line * 1000 / SPEED_MILLI))
+	((total_chars > 6000)) && type_chars=0
+
+	printf '\033[?25l'
+	CURSOR_HIDDEN=1
+	for line in "${LINES[@]}"; do
+		visible_length "$line"
+		vlen=$VIS_LEN
+		if ((!type_chars || vlen == 0)); then
+			frames=1
+			chunk_size=$vlen
+			((chunk_size < 1)) && chunk_size=1
+		else
+			frames=$(((vlen + 23) / 24))
+			((frames < 1)) && frames=1
+			((frames > 5)) && frames=5
+			chunk_size=$(((vlen + frames - 1) / frames))
+			((chunk_size < 1)) && chunk_size=1
+		fi
+		animate_line "$line" "$chunk_size" "$frames" "$char_us" "$line_us"
+	done
+	printf '\033[?25h'
+	CURSOR_HIDDEN=0
+}
+
+print_static() {
+	printf '%s\n' "${LINES[@]}"
+}
+
 
 
 
