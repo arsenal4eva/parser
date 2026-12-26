@@ -2,138 +2,338 @@
 
 shopt -s extglob
 
-N_LABEL=()
-N_KIND=()
-N_VALUE=()
-N_STYPE=()
-N_PARENT=()
-N_FIRST=()
-N_LAST=()
-N_NEXT=()
-NEW_ID=-1
+nlabel=()
+nkind=()
+nvalue=()
+nstype=()
+nparent=()
+nfirst=()
+nlast=()
+nnext=()
+newid=-1
 
-reset_tree() {	
-	N_LABEL=()
-	N_KIND=()
-	N_VALUE=()
-	N_STYPE=()
-	N_PARENT=()
-	N_FIRST=()
-	N_LAST=()
-	N_NEXT=()
-	NEW_ID=-1
-}
-
-new_node() {
-	local label=$1 kind=$2 value=${3-} stype=${4-} parent=${5--1}
-	local id=${#N_LABEL[@]}
-	N_LABEL[id]=$label
-	N_KIND[id]=$kind
-	N_VALUE[id]=$value
-	N_STYPE[id]=$stype
-	N_PARENT[id]=$parent
-	N_FIRST[id]=-1
-	N_LAST[id]=-1
-	N_NEXT[id]=-1
-	if ((parent >= 0)); then
-		if ((N_FIRST[parent] < 0)); then
-			N_FIRST[parent]=$id
+visiblelength() {
+	local origlen=${#s}
+	local s=$1 n=0 i=0 ch
+	local len=${#s}
+	while ((i < len)); do
+		ch=${s:i:1}
+		if [[ $ch == $'\033' ]]
+		then  
+			i=$((i + 1))
+			while ((i < len)); do
+				ch=${s:i:1}
+				i=$((i + 1))
+				[[ $ch == 'm' ]] && break
+			done
 		else
-			N_NEXT[N_LAST[parent]]=$id
+			n=$((n + 1))
+			i=$((i + 1))  
 		fi
-		N_LAST[parent]=$id
-	fi
-	NEW_ID=$id
+	done
+	vislen=$n  
+	vislen=$n  
 }
 
-FOUND_ID=-1
-find_child() {
-	local parent=$1 label=$2 child=${N_FIRST[$1]}
-	FOUND_ID=-1
-	while ((child >= 0)); do
-		if [[ ${N_LABEL[child]} == "$label" ]]; then
-			FOUND_ID=$child
+
+tomlopenarraytable() {
+
+	local node=$1 n=${#tkeys[@]} i last arr idx
+	for ((i = 0; i < n - 1; i++)); do
+		tomltablechild "$node" "${tkeys[i]}" || return 1
+		node=$tch
+	done
+	last=${tkeys[n - 1]}
+	findchild "$node" "$last"  
+	if ((foundid >= 0)); then
+		if [[ ${nkind[$foundid]} != array ]]; then
+			perr="key '$last' is not an array of tables"
+			return 1  
+		fi
+		arr=$foundid
+	else
+		newnode "$last" array "" "" "$node"
+		arr=$newid
+	fi
+	countkids "$arr"
+	idx=$kidcount
+	newnode "[$idx]" object "" "" "$arr"
+	tch=$newid
+	return 0
+}
+
+foundid=-1
+scalarvalue() {
+	local valcopy=$1
+	local redun=0
+
+	local value=$1 stype=$2 text
+	case $stype in  
+	string)
+	  quotestring "$value"
+	  scalarout="${cstring}${quotedout}${creset}"
+	  ;;
+	number)
+	  text=$value
+	  ((${#text} > maxscalar)) && text="${text:0:maxscalar-1}..."
+	  scalarout="${cnum}${text}${creset}"
+	  ;;  
+	bool)
+	  if [[ $value == true || $value == 1 ]]; then
+	  	scalarout="${cbool}true${creset}"
+	  else
+	  	scalarout="${cbool}false${creset}"
+	  fi
+	  ;;
+	null)
+	  scalarout="${cnull}null${creset}"
+	  ;;
+	datetime)
+	  text=$value
+	  ((${#text} > maxscalar)) && text="${text:0:maxscalar-1}..."
+	  escapetext "$text"
+	  scalarout="${cdatetime}${escres}${creset}"
+	  ;;
+	*)
+	  quotestring "$value"
+	  scalarout="${cstring}${quotedout}${creset}"  
+	  ;;
+	esac
+}
+
+
+parseyaml() {
+	local origy=$1
+
+  mapfile -t ylines <<< "$1"
+  mapfile -t ylines <<< "$1"
+  ycount=${#ylines[@]}
+  yi=0
+  yamlskipnoise
+  if ((yi >= ycount)); then
+    newnode "" empty "" "" -1
+    return 0
+  fi
+  yamllineinfo
+  local ind=$yindent trim=$ytrim raw
+  if yamlisseq "$trim"; then
+    newnode "" array "" "" -1
+    local root=$newid
+    yamlparsesequence "$root" "$ind" || return 1
+  elif yamlsplitkv "$trim"; then
+    newnode "" object "" "" -1
+    local root=$newid
+    yamlparsemapping "$root" "$ind" || return 1
+  else
+    raw=$trim
+    yi=$((yi + 1))
+    yamladdinlinevalue -1 "" "$raw" || return 1
+  fi
+  return 0
+}
+
+scantlit() {
+
+	ppos=$((ppos + 1))
+	local -a parts=()
+	local ch
+	while ((ppos < plen)); do
+		ch=${psrc:ppos:1}
+		if [[ $ch == "'" ]]; then  
+			ppos=$((ppos + 1))
+			local IFS=""  
+			strout="${parts[*]}"
 			return 0
 		fi
-		child=${N_NEXT[child]}
-	done
+		if [[ $ch == $'\n' || $ch == $'\r' ]]; then
+				perr="unterminated literal string"
+			return 1
+		fi
+		parts+=("$ch")
+		ppos=$((ppos + 1))
+		done
+	perr="unterminated literal string"
 	return 1
 }
 
-child_count() {
-	local child=${N_FIRST[$1]} n=0
-	while ((child >= 0)); do
-		n=$((n + 1))
-		child=${N_NEXT[child]}
-	done
-	CHILD_COUNT=$n
-}
-
-attach_child() {
-	local parent=$1 child=$2
-	N_PARENT[child]=$parent
-	N_NEXT[child]=-1
-	if ((N_FIRST[parent] < 0)); then
-		N_FIRST[parent]=$child
-	else
-		N_NEXT[N_LAST[parent]]=$child
-	fi
-	N_LAST[parent]=$child
-}
-
-truncate_tree() {
-	local n=$1
-	N_LABEL=("${N_LABEL[@]:0:n}")
-	N_KIND=("${N_KIND[@]:0:n}")
-	N_VALUE=("${N_VALUE[@]:0:n}")
-	N_STYPE=("${N_STYPE[@]:0:n}")
-	N_PARENT=("${N_PARENT[@]:0:n}")
-	N_FIRST=("${N_FIRST[@]:0:n}")
-	N_LAST=("${N_LAST[@]:0:n}")
-	N_NEXT=("${N_NEXT[@]:0:n}")
+interactiverenderchildren() {
+    local parent=$1 prefix=$2 depth=$3 maxdepth=$4
+    local child=${nfirst[$1]} islast connector nextprefix
+    while ((child >= 0)); do
+        islast=0
+        ((nnext[child] < 0)) && islast=1
+        connector="├──"
+        ((islast)) && connector="└── "
+        formatnode "$child"
+        irownodes+=("$child")
+        irowtext+=("${cguide}${prefix}${connector}${creset}${nodetext}")
+        nextprefix="${prefix}|  "
+        ((islast)) && nextprefix="${prefix}    "
+        if ((nfirst[child] >= 0)); then
+            if ((depth < maxdepth))
+            then
+                interactiverenderchildren "$child" "$nextprefix" $((depth + 1)) "$maxdepth"
+            else
+                countkids "$child"
+                irownodes+=(-1)
+                irowtext+=("${cguide}${nextprefix}└──${creset}${cdim}...${kidcount} hidden (depth limt)${creset}")
+            fi
+        fi
+        child=${nnext[child]}
+    done
 }
 
 
-C_RESET="" C_BOLD="" C_TITLE="" C_ACCENT="" C_GUIDE="" C_KEY=""
-C_STRING="" C_NUMBER="" C_BOOL="" C_NULL="" C_DATETIME="" C_TAG=""
-C_ATTR="" C_DIM="" C_ERROR="" C_OK="" C_JSON="" C_TOML="" C_XML="" C_YAML=""
+creset="" cbold="" ctitle="" caccent="" cguide="" ckey=""
+cstring="" cnum="" cbool="" cnull="" cdatetime="" ctag=""
+cattr="" cdim="" cerror="" cok="" cjson="" ctoml="" cxml="" cyaml=""
 
-setup_colors() {
-	if ((COLOR_ENABLED)); then
-		C_RESET=$'\033[0m'
-		C_BOLD=$'\033[1m'
-		C_TITLE=$'\033[1;38;5;255m'
-		C_ACCENT=$'\033[1;38;5;51m'
-		C_GUIDE=$'\033[38;5;240m'
-		C_KEY=$'\033[1;38;5;117m'
-		C_STRING=$'\033[38;5;114m'
-		C_NUMBER=$'\033[38;5;215m'
-		C_BOOL=$'\033[38;5;221m'
-		C_NULL=$'\033[2;38;5;244m'
-		C_DATETIME=$'\033[38;5;147m'
-		C_TAG=$'\033[1;38;5;81m'
-		C_ATTR=$'\033[38;5;213m'
-		C_DIM=$'\033[2;38;5;244m'
-		C_ERROR=$'\033[1;38;5;203m'
-		C_OK=$'\033[1;38;5;114m'
-		C_JSON=$'\033[1;38;5;221m'
-		C_TOML=$'\033[1;38;5;209m'
-		C_XML=$'\033[1;38;5;81m'
-		C_YAML=$'\033[1;38;5;114m'
-	fi
-}
 
-MAX_SCALAR=88
-MAX_KEY=48
-
-trim_ws() {
+displaykey() {
+	local origlen=${#s}
 	local s=$1
-	s="${s#"${s%%[![:space:]*]}"}"
-	s="${s%"${s##*[![:space:]]}"}"
-	TRIM_RESULT=$s
+	if ((${#s} > maxkey)); then
+	  s="${s:0:maxkey-1}..."
+	fi
+	escapetext "$s"
+	keyout=$escres
 }
 
-escape_text() {
+maxscalar=88
+maxkey=48
+
+xmldecode() {
+	local s=$1 out="" i=0 ch rest cp h dec
+	local n=${#s}  
+	local renamed='^&(amp|lt|gt|quot|apos);'
+	local rehex='^&#x([0-9A-Fa-f]+);'
+	local redec='^&#([0-9]+);'
+	while ((i < n)); do
+		ch=${s:i:1}  
+		if [[ $ch == '&' ]]
+		then  
+			rest=${s:i}
+			if [[ $rest =~ $renamed ]]; then
+				case ${BASH_REMATCH[1]} in
+				amp) out+='&' ;;
+				lt) out+='<' ;;  
+				gt) out+'>' ;;
+				quot) out+='"' ;;
+				apos) out+="'" ;;
+				esac
+				i=$((i + ${#BASH_REMATCH[0]}))
+				continue
+			elif [[ $rest =~ $rehex ]]; then
+				cp=$((16#${BASH_REMATCH[1]}))
+				i=$((i + ${#BASH_REMATCH[0]}))
+				if ((cp > 0 && cp <= 0x10FFFF)); then
+					printf -v h '%08x' "$cp"
+					printf -v dec '%b' "\\U$h"
+					out+=$dec
+				fi
+				continue
+			elif [[ $rest =~ $redec ]]; then
+				cp=$((10#${BASH_REMATCH[1]}))
+				i=$((i + ${#BASH_REMATCH[0]}))
+				if ((cp > 0 && cp <= 0x10FFFF)); then
+					printf -v h '%08x' "$cp"
+					printf -v dec '%b' "\\U$h"
+					out+=$dec
+				fi
+				continue  
+			fi
+		fi
+		out+=$ch
+		i=$((i + 1))
+	done
+	xmldec=$out
+}  
+
+
+yamldecodekey() {
+	local k=$1
+	trimws "$k"
+	k=$trimres
+	if ((${#k} >= 2)) && [[ ${k:0:1} == '"' && ${k: -1} == '"' ]]
+	then
+	  decodedoublefull "$k"
+	  ykey=$decresult
+	elif ((${#k} >= 2)) && [[ ${k:0:1} == "'" && ${k: -1} == "'" ]]; then
+	  decodesinglefull "$k"  
+	  ykey=$decresult
+	else
+	  ykey=$k
+	fi
+}
+
+interactivegoup() {
+  local parent=${nparent[icur]} came=$icur i n
+  ((parent < 0)) && return 1  
+  icur=$parent
+  iselrow=-1
+  iscroll=0
+  interactivebuildrows  
+  n=${#irownodes[@]}  
+  for ((i = 0; i < n; i++)); do
+    if ((irownodes[i] == came))
+    then  
+      iselrow=$i
+      break  
+    fi
+  done  
+  return 0
+}
+
+
+interactivepromptdepth() {
+	local extracols=$itermcols
+
+    local rows cols answer
+    gettermsize
+    gettermsize
+    rows=$itermrows
+    printf '\033[%d;1H\033[2K\033[?25h' "$rows"
+    printf '%sdepth (0-20, current %d): %s' "$ctitle" "$idepth" "$creset"
+    stty echo 2>/dev/null || true
+    if ! IFS= read -r answer; then
+        stty -echo 2>/dev/null || true  
+        interactiveeof=1
+        return 0
+    fi
+    stty -echo 2>/dev/null || true
+    printf '\033[?25l\033[2K'
+    if [[ $answer =~ ^[0-9]+$ ]] && ((10#$answer >= 0 && 10#$answer <= 20)); then
+        idepth=$((10#$answer))
+        interactiverebuildkeepselection
+        drawscreen 1
+    else
+        drawscreen 0
+    fi
+}  
+
+
+
+
+parsespeedmilli() {
+	local origspeed=$s
+	local s=$1 int frac
+	if [[ $s == *.* ]]; then
+		int=${s%%.*}
+		frac=${s#*.}
+	else
+		int=$s
+		frac=""
+	fi
+	[[ -z $int ]] && int=0  
+	frac="${frac}000"
+	frac="${frac}000"
+	frac=${frac:0:3}
+	speedmilli=$((10#$int * 1000 + 10#$frac))
+}
+
+escapetext() {
+	local origlen=${#s}
+	local outcopy=""
 	local s=$1 out="" ch esc i code
 	local n=${#s}
 	for ((i = 0; i < n; i++)); do
@@ -143,910 +343,87 @@ escape_text() {
 		$'\r') out+='\r' ;;
 		$'\t') out+='\t' ;;
 		*)
-			if [[ $ch == [[:cntrl:]] ]]; then
+			if [[ $ch == [[:cntrl:]] ]]
+			then
 				printf -v code '%d' "'$ch"
 				printf -v esc '\\x%02x' "$code"
 				out+=$esc
-			else
+			else  
 				out+=$ch
 			fi
 			;;
 		esac
 	done
-	ESC_RESULT=$out
-}
+	escres=$out
+}  
 
-display_key() {
-	local s=$1
-	if ((${#s} > MAX_KEY)); then
-		s="${s:0:MAX_KEY-1}..."
-	fi
-	escape_text "$s"
-	KEY_OUT=$ESC_RESULT
-}
+treelines=()
+rcount=0
+rdepth=0
 
-quote_string() {
-	local s=$1
-	if ((${#s} > MAX_SCALAR - 1)); then
-		s="${s:0:MAX_SCALAR-2}..."
-	fi
-	escape_text "$s"
-	QUOTED_OUT="\"${ESC_RESULT}\""
-}
 
-scalar_value() {
-	local value=$1 stype=$2 text
-	case $stype in
-	string)
-		quote_string "$value"
-		SCALAR_OUT="${C_STRING}${QUOTED_OUT}${C_RESET}"
-		;;
-	number)
-		text=$value
-		((${#text} > MAX_SCALAR)) && text="${text:0:MAX_SCALAR-1}..."
-		SCALAR_OUT="${C_NUMBER}${text}${C_RESET}"
-		;;
-	bool)
-		if [[ $value == true || $value == 1 ]]; then
-			SCALAR_OUT="${C_BOOL}true${C_RESET}"
-		else
-			SCALAR_OUT="${C_BOOL}false${C_RESET}"
-		fi
-		;;
-	null)
-		SCALAR_OUT="${C_NULL}null${C_RESET}"
-		;;
-	datetime)
-		text=$value
-		((${#text} > MAX_SCALAR)) && text="${text:0:MAX_SCALAR-1}..."
-		escape_text "$text"
-		SCALAR_OUT="${C_DATETIME}${ESC_RESULT}${C_RESET}"
-		;;
-	*)
-		quote_string "$value"
-		SCALAR_OUT="${C_STRING}${QUOTED_OUT}${C_RESET}"
-		;;
-	esac
-}
 
-format_node() {
-	local node=$1 kind=${N_KIND[$1]} label
-	display_key "${N_LABEL[$node]}"
-	label=$KEY_OUT
-	case $kind in
-	attribute)
-		scalar_value "${N_VALUE[$node]}" string
-		NODE_TEXT="${C_ATTR}${label}${C_RESET} ${C_DIM}=${C_RESET} ${SCALAR_OUT}"
-		;;
-	text)
-		scalar_value "${N_VALUE[$node]}" "${N_STYPE[$node]}"
-		NODE_TEXT="${C_DIM}#text${C_RESET} ${C_DIM}=${C_RESET} ${SCALAR_OUT}"
-		;;
-	xml_leaf)
-		scalar_value "${N_VALUE[$node]}" "${N_STYPE[$node]}"
-		NODE_TEXT="${C_TAG}${label}${C_RESET} ${C_DIM}=${C_RESET} ${SCALAR_OUT}"
-		;;
-	element)
-		if ((N_FIRST[node] < 0)) && [[ $label == *'>' ]]; then
-			label="${label%>} />"
-		fi
-		NODE_TEXT="${C_TAG}${label}${C_RESET}"
-		;;
-	root)
-		child_count "$node"
-		if ((CHILD_COUNT > 0)); then
-			NODE_TEXT="${C_TITLE}${label}${C_RESET} ${C_DIM}{${CHILD_COUNT}}${C_RESET}"
-		else
-			NODE_TEXT="${C_TITLE}${label}${C_RESET}"
-		fi
-		;;
-	file_empty)
-		NODE_TEXT="${C_KEY}${label}${C_RESET} ${C_DIM}= (empty)${C_RESET}"
-		;;
-	object)
-		if ((N_FIRST[node] < 0)); then
-			NODE_TEXT="${C_KEY}${label}${C_RESET} ${C_DIM}=${C_RESET} ${C_DIM}{}${C_RESET}"
-		else
-			child_count "$node"
-			NODE_TEXT="${C_KEY}${label}${C_RESET} ${C_DIM}{${CHILD_COUNT}}${C_RESET}"
-		fi
-		;;
-	array)
-		if ((N_FIRST[node] < 0)); then
-			NODE_TEXT="${C_KEY}${label}${C_RESET} ${C_DIM}=${C_RESET} ${C_DIM}[]${C_RESET}"
-		else
-			child_count "$node"
-			NODE_TEXT="${C_KEY}${label}${C_RESET} ${C_DIM}[${CHILD_COUNT}]${C_RESET}"
-		fi
-		;;
-	*)
-		scalar_value "${N_VALUE[$node]}" "${N_STYPE[$node]}"
-		NODE_TEXT="${C_KEY}${label}${C_RESET} ${C_DIM}=${C_RESET} ${SCALAR_OUT}"
-		;;
-	esac
-}
-LINES=()
-R_COUNT=0
-R_DEPTH=0
-
-render_children() {
-	local parent=$1 prefix=$2 depth=$3 child=${N_FIRST[$1]}
-	local is_last connector next_prefix
-	while ((child >= 0)); do
-		is_last=0
-		((N_NEXT[child] < 0)) && is_last=1
-		connector="|--"
-		((is_last)) && connector="└──"
-		format_node "$child"
-		LINES+=("${C_GUIDE}${prefix}${connector}${C_RESET}${NODE_TEXT}")
-		R_COUNT=$((R_COUNT + 1))
-		((depth > R_DEPTH)) && R_DEPTH=$depth
-		if ((N_FIRST[child] >= 0)); then
-			next_prefix="${prefix}|   "
-			((is_last)) && next_prefix="${prefix}    "
-			render_children "$child" "$next_prefix" $((depth + 1))
-		fi
-		child=${N_NEXT[child]}
-	done
-}
-
-render_body() {
-	LINES=()
-	R_COUNT=0
-	R_DEPTH=0
-	local root=0 kind=${N_KIND[0]} empty
-	case $kind in
-	empty)
-		LINES+=("${C_GUIDE}└── ${C_RESET}${C_DIM}(empty document)${C_RESET}")
-		;;
-	object | array)
-		if ((N_FIRST[0] < 0)); then
-			empty="{}"
-			[[ $kind == array ]] && empty="[]"
-			LINES+=("${C_GUIDE}└── ${C_RESET}${C_DIM}${empty}${C_RESET}")
-		else
-			render_children 0 "" 1
-		fi
-		;;
-	scalar)
-		scalar_value "${N_VALUE[0]}" "${N_STYPE[0]}"
-		LINES+=("${C_GUIDE}└── ${C_RESET}${SCALAR_OUT}")
-		R_COUNT=1
-		R_DEPTH=1
-		;;
-	*)
-		format_node 0
-		LINES+=("${C_GUIDE}└── ${C_RESET}${NODE_TEXT}")
-		R_COUNT=1
-		R_DEPTH=1
-		if ((N_FIRST[0] >= 0)); then
-			render_children 0 "    " 2
-		fi
-		;;
-	esac
-}
-
-human_size() {
-	local size=$1
-	if ((size < 1024)); then
-		HUMAN_SIZE="${size} B"
-		return
-	fi
-	local v=$((size*10 / 1024)) unit=KB
-	if ((v >= 10240)); then
-		v=$((size * 10 / 1048576))
-		unit=MB
-	fi
-	if ((v >= 10240)); then
-		v=$((size * 10 / 1073741824))
-		unit=GB
-	fi
-	HUMAN_SIZE="$((v / 10)).$((v % 10)) $unit"
-}
-
-format_badge() {
-	local fmt=$1 text=$2 color
-	case $fmt in
-	json) color=$C_JSON ;;
-	toml) color=$C_TOML ;;
-	xml) color=$C_XML ;;
-	yaml) color=$C_YAML ;;
-	*) color=$C_TITLE ;;
-	esac
-	BADGE_OUT="${color}${text}${C_RESET}"
-}
-
-render_header() {
-	local path=$1 fmt=$2 size=$3 nodes=$4 depth=$5 word
-	human_size "$size"
-	((nodes == 1)) && word="node" || word="nodes"
-	format_badge "$fmt" "${fmt^^}"
-	HEADER="${C_ACCENT}◆${C_RESET} ${C_TITLE}${path}${C_RESET}  ${C_DIM}·${C_RESET}  ${BADGE_OUT}  ${C_DIM}· ${nodes}  ${word} · depth ${depth} · ${HUMAN_SIZE}${C_RESET}"
-}
-
-P_S="" P_POS=0 P_LEN=0 P_ERR=""
-STR_OUT="" ESC_APPEND="" HEX_RESULT=""
-
-read_hex_escape() {
-	local n=$1 digits
-	if ((P_POS + n > P_LEN)); then
-		P_ERR="incomplete escape sequence"
-		return 1
-	fi
-	digits=${P_S:P_POS:n}
-	if [[ ! $digits =~ ^[0-9a-fA_F]+$ ]]; then
-		P_ERR="invalid hex escape sequence"
-		return 1
-	fi
-	P_POS=$((P_POS + n))
-	local cp=$((16#$digits)) h ch
-	if ((cp == 0)); then
-		HEX_RESULT=""
-		return 0
-	fi
-	if ((cp > 0x10FFFF)); then
-		HEX_RESULT="?"
-		return 0
-	fi
-	printf -v h '%08x' "$cp"
-	printf -v ch '%b' "\\U$h"
-	HEX_RESULT=$ch
-	return 0
-}
-
-scan_escape() {
-	local e=${P_S:P_POS:1}
-	P_POS=$((P_POS + 1))
-	ESC_APPEND=""
-	case $e in
-	'"') ESC_APPEND='"' ;;
-	"\\") ESC_APPEND='\' ;;
-	/) ESC_APPEND='/' ;;
-	b) ESC_APPEND=$'\b' ;;
-	f) ESC_APPEND=$'\f' ;;
-	n) ESC_APPEND=$'\n' ;;
-	r) ESC_APPEND=$'\r' ;;
-	t) ESC_APPEND=$'\t' ;;
-	a) ESC_APPEND=$'\a' ;;
-	v) ESC_APPEND=$'\v' ;;
-	e) ESC_APPEND=$'\033' ;;
-	0) ESC_APPEND=$"" ;;
-	x)
-		read_hex_escape 2 || return 1
-		ESC_APPEND=$HEX_RESULT
-		;;
-	u)
-		read_hex_escape 4 || return 1
-		ESC_APPEND=$HEX_RESULT
-		;;
-	*)
-		P_ERR="invalid escape sequence \\$e"
-		return 1
-	esac
-	return 0
-}
-
-scan_double_string() {
-	local -a parts=()
-	local ch
-	if [[ ${P_S:P_POS:1} != '"' ]]; then
-		P_ERR="expected opening quote"
-		return 1
-	fi
-	P_POS=$((P_POS + 1))
-	while ((P_POS < P_LEN)); do
-		ch=${P_S:P_POS:1}
-		if [[ $ch == '"' ]]; then
-			P_POS=$((P_POS + 1))
-			local IFS=""
-			STR_OUT="${parts[*]}"
-			return 0
-		fi
-		if [[ $ch == "\\" ]]; then
-			P_POS=$((P_POS + 1))
-			if ((P_POS >= P_LEN)); then
-				P_ERR="unterminated escape sequence"
-				return 1
-			fi
-			scan_escape || return 1
-			parts+=("$ESC_APPEND")
-			continue
-		fi
-		if [[ $ch == $'\n' || $ch == $'\r' ]]; then
-			P_ERR="unterminated string"
-			return 1
-		fi
-	done
-	P_ERR="unterminated string"
-	return 1
-}
-
-scan_toml_literal_string() {
-	P_POS=$((P_POS + 1))
-	local -a parts=()
-	local ch
-	while ((P_POS < P_LEN)); do
-		ch=${P_S:P_POS:1}
-		if [[ $ch == "'" ]]; then
-			P_POS=$((P_POS + 1))
-			local IFS=""
-			STR_OUT="${parts[*]}"
-			return 0
-		fi
-		if [[ $ch == $'\n' || $ch == $'\r' ]]; then
-			P_ERR="unterminated literal string"
-			return 1
-		fi
-		parts+=("$ch")
-		P_POS=$((P_POS + 1))
-	done
-	P_ERR="unterminated literal string"
-	return 1
-}
-
-scan_yaml_single_string() {
-	P_POS=$((P_POS + 1))
-	local -a parts=()
-	local ch next
-	while ((P_POS < P_LEN)); do
-		ch=${P_S:P_POS:1}
-		if [[ $ch == '"' ]]; then
-			next=${P_S:P_POS+1:1}
-			if [[ $next == "'" ]]; then
-				parts+=("'")
-				P_POS=$((P_POS + 2))
-				continue
-			fi
-			P_POS=$((P_POS + 1))
-			local IFS=""
-			STR_OUT="${parts[*]}"
-			return 0
-		fi
-		parts+=("$ch")
-		P_POS=$((P_POS + 1))
-	done
-	P_ERR="unterminated single-quoted string"
-	return 1
-}
-
-json_skip_ws() {
-	local c
-	while ((P_POS < P_LEN)); do
-		c=${P_S:P_POS:1}
-		case $c in
-		'  '  | $'\t' | $'\n' | $'\r') P_POS=$((P_POS + 1)) ;;
-		*) break ;;
-		esac
-	done
-}
-
-parse_json_value() {
-	local parent=$1 label=$2 c node key idx tok rest
-	json_skip_ws
-	if ((P_POS >= P_LEN)); then
-		P_ERR="unexpected end of input"
-		return 1
-	fi
-	c=${P_S:P_POS:1}
-	case $c in
-	'{')
-		new_node "$label" object "" "" "$parent"
-		node=$NEW_ID
-		P_POS=$((P_POS + 1))
-		json_skip_ws
-		if [[ ${P_S:P_POS:1} == "}" ]]; then
-			P_POS=$((P_POS + 1))
-			return 0
-		fi
-		while :; do
-			json_skip_ws
-			if [[ ${P_S:P_POS:1} != '"' ]]; then
-				P_ERR="expected string key in object"
-				return 1
-			fi
-			scan_double_string || return 1
-			key=$STR_OUT
-			json_skip_ws
-			if [[ ${P_S:P_POS:1} != ':' ]]; then
-				P_ERR="expected ':' after object key"
-				return 1
-			fi
-			P_POS=$((P_POS + 1))
-			parse_json_value "$node" "$key" || return 1
-			json_skip_ws
-			c=${P_S:P_POS:1}
-			if [[ $c == ',' ]]; then
-				P_POS=$((P_POS + 1))
-				continue
-			elif [[ $c == '}' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			else
-				P_ERR="expected ',' or '}' in object"
-				return 1
-			fi
-		done
-		;;
-	'[')
-		new_node "$label" array "" "" "$parent"
-		node=$NEW_ID
-		P_POS=$((P_POS + 1))
-		json_skip_ws
-		if [[ ${P_S:P_POS:1} == ']' ]]; then
-			P_POS=$((P_POS + 1))
-			return 0
-		fi
-		idx=0
-		while :; do
-			parse_json_value "$node" "[$idx]" || return 1
-			idx=$((idx + 1))
-			json_skip_ws
-			c=${P_S:P_POS:1}
-			if [[ $c == ',' ]]; then
-				P_POS=$((P_POS + 1))
-				continue
-			elif [[ $c == ']' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			else
-				P_ERR="expected ',' or ']' in array"
-				return 1
-			fi
-		done
-		;;
-	'"')
-		scan_double_string || return 1
-		new_node "$label" scalar "$STR_OUT" string "$parent"
-		;;
-	t)
-		if [[ ${P_S:P_POS:4} == true ]]; then
-			P_POS=$((P_POS + 4))
-			new_node "$label" scalar "true" bool "$parent"
-		else
-			P_ERR="invalid literal"
-			return 1
-		fi
-		;;
-	f)
-		if [[ ${P_S:P_POS:5} == false ]]; then
-			P_POS=$((P_POS + 5))
-			new_node "$label" scalar "false" bool "$parent"
-		else
-			P_ERR="invalid literal"
-			return 1
-		fi
-		;;
-	n)
-		if [[ ${P_S:P_POS:4} == null ]]; then
-			P_POS=$((P_POS + 4))
-			new_node "$label" scalar "null" null "$parent"
-		else
-			P_ERR="invalid literal"
-			return 1
-		fi
-		;;
-	*)
-		rest=${P_S:P_POS}
-		if [[ $rest =~ ^-?(0|[1-9][0-9]*)(\.[0-9+)?([eE][+-]?[0-9]+)? ]]; then
-			tok=${BASH_REMATCH[0]}
-			P_POS=$((P_POS + ${#tok}))
-			new_node "$label" scalar "$tok" number "$parent"
-		else
-			P_ERR="invalid JSON value near: ${rest:0:20}"
-			return 1
-		fi
-		;;
-	esac
-	return 0
-}
-
-parse_json() {
-	P_S=$1
-	P_POS=0
-	P_LEN=${#P_S}
-	P_ERR=""
-	parse_json_value -1 "" || return 1
-	json_skip_ws
-	if ((P_POS < P_LEN)); then
-		P_ERR="unexpected trailing content after JSON value"
-		return 1
-	fi
-	return 0
-}
-
-T_KEYS=()
-TCH=-1
-
-t_skip_spaces() {
-	local c
-	while ((P_POS < P_LEN)); do
-		c=${P_S:P_POS:1}
-		case $c in
-		' ' | $'\t') P_POS=$((P_POS + 1)) ;;
-		*) break ;;
-		esac
-	done
-}
-
-t_skip_ws_comments() {
-	local c
-	while ((P_POS < P_LEN)); do
-		c=${P_S:P_POS:1}
-		case $c in
-		' ' | $'\t' | $'\n' | $'\r') P_POS=$((P_POS + 1)) ;;
-		'#')
-			while ((P_POS < P_LEN)) && [[ ${P_S:P_POS:1} != $'\n' ]]; do
-				P_POS=$((P_POS + 1))
-			done
-			;;
-		*) break ;;
-		esac
-	done
-}
-
-toml_parse_key_path() {
-	T_KEYS=()
-	local c rest seg
+parsetoml() {
+	local loopcount=0
+	psrc=$1
+	ppos=0
+	plen=${#psrc}
+	perr=""
+	newnode "" object "" "" -1
+	local root=$newid cur=$newid c isarray nkeys target i  
 	while :; do
-		t_skip_spaces
-		c=${P_S:P_POS:1}
-		if [[ $c == '"' ]]; then
-			scan_double_string || return 1
-			seg=$STR_OUT
-		elif [[ $c == "'" ]]; then
-			scan_toml_literal_string || return 1
-			seg=$STR_OUT
-		else
-			rest=${P_S:P_POS}
-			if [[ ! $rest =~ ^[A-Za-z0-9_-]+ ]]; then
-				P_ERR="expected TOML key"
-				return 1
-			fi
-			seg=${BASH_REMATCH[0]}
-			P_POS=$((P_POS + ${#seg}))
-		fi
-		T_KEYS+=("$seg")
-		t_skip_spaces
-		if [[ ${P_S:P_POS:1} == '.' ]]; then
-			P_POS=$((P_POS + 1))
-			continue
-		fi
-		break
-	done
-	return 0
-}
-
-toml_table_child() {
-	local parent=$1 key=$2 kind last
-	find_child "$parent" "$key"
-	if ((FOUND_ID >= 0)); then
-		kind=${N_KIND[$FOUND_ID]}
-		if [[ $kind == object ]]; then
-			TCH=$FOUND_ID
-			return 0
-		fi
-		if [[ $kind == array ]]; then
-			last=${N_LAST[$FOUND_ID]}
-			if ((last >= 0)) && [[ ${N_KIND[$last]} == object ]]; then
-				TCH=$last
-				return 0
-			fi
-		fi
-		P_ERR="key conflict for '$key'"
-		return 1
-	fi
-	new_node "$key" object "" "" "$parent"
-	TCH=$NEW_ID
-	return 0
-}
-
-toml_navigate_table() {
-	local node=$1 k
-	for k in "${T_KEYS[@]}"; do
-		toml_table_child "$node" "$k" || return 1
-		node=$TCH
-	done
-	TCH=$node
-	return 0
-}
-
-toml_open_array_table() {
-	local node=$1 n=${#T_KEYS[@]} i last arr idx
-	for ((i = 0; i < n - 1; i++)); do
-		toml_table_child "$node" "${T_KEYS[i]}" || return 1
-		node=$TCH
-	done
-	last=${T_KEYS[n - 1]}
-	find_child "$node" "$last"
-	if ((FOUND_ID >= 0)); then
-		if [[ ${N_KIND[$FOUND_ID]} != array ]]; then
-			P_ERR="key '$last' is not an array of tables"
-			return 1
-		fi
-		arr=$FOUND_ID
-	else
-		new_node "$last" array "" "" "$node"
-		arr=$NEW_ID
-	fi
-	child_count "$arr"
-	idx=$CHILD_COUNT
-	new_node "[$idx]" object "" "" "$arr"
-	TCH=$NEW_ID
-	return 0
-}
-
-toml_parse_ml_basic_string() {
-	P_POS=$((P_POS + 3))
-	local ch next
-	if [[ ${P_S:P_POS:1} == $'\n' ]]; then
-		P_POS=$((P_POS + 1))
-	elif [[ ${P_S:P_POS:2} == $'\r\n' ]]; then
-		P_POS=$((P_POS + 2))
-	fi
-	local -a parts=()
-	while ((P_POS < P_LEN)); do
-		if [[ ${P_S:P_POS:3} == '"""' ]]; then
-			P_POS=$((P_POS + 3))
-			local IFS=""
-			STR_OUT="${parts[*]}"
-			return 0
-		fi
-		ch=${P_S:P_POS:1}
-		if [[ $ch == "\\" ]]; then
-			next=${P_S:P_POS+1:1}
-			if [[ $next == $'\n' || $next == $'\r' ]]; then
-				P_POS=$((P_POS + 2))
-				if [[ $next == $'\r' && ${P_S:P_POS:1} == $'\n' ]]; then
-					P_POS=$((P_POS + 1))
-				fi
-				while ((P_POS < P_LEN)); do
-					ch=${P_S:P_POS:1}
-					case $ch in
-					' ' | $'\t' | $'\n' | $'\r') P_POS=$((P_POS + 1)) ;;
-					*) break ;;
-					esac
-				done
-				continue
-			fi
-			P_POS=$((P_POS + 1))
-			scan_escape || return 1
-			parts+=("$ESC_APPEND")
-			continue
-		fi
-		parts+=("$ch")
-		P_POS=$((P_POS + 1))
-	done
-	P_ERR="unterminated multiline basic string"
-	return 1
-}
-
-toml_parse_ml_literal_string() {
-	P_POS=$((P_POS + 3))
-	local ch
-	if [[ ${P_S:P_POS:1} == $'\n' ]]; then
-		P_POS=$((P_POS + 1))
-	elif [[ ${P_S:P_POS:2} == $'\r\n' ]]; then
-		P_POS=$((P_POS + 2))
-	fi
-	local -a parts=()
-	while ((P_POS < P_LEN)); do
-		if [[ ${P_S:P_POS:3} == "'''" ]]; then
-			P_POS=$((P_POS + 3))
-			local IFS=""
-			STR_OUT="${parts[*]}"
-			return 0
-		fi
-		ch=${P_S:P_POS:1}
-		parts+=("$ch")
-		P_POS=$((P_POS + 1))
-	done
-	P_ERR="unterminated multiline literal string"
-	return 1
-}
-
-toml_parse_value() {
-	local parent=$1 label=$2 c node idx rest tok stype start ch norm nkeys target i
-	t_skip_spaces
-	if ((P_POS >= P_LEN)); then
-		P_ERR="expected TOML value"
-		return 1
-	fi
-	c=${P_S:P_POS:1}
-	case $c in
-	'"')
-		if [[ ${P_S:P_POS:3} == '"""' ]]; then
-			toml_parse_ml_basic_string || return 1
-		else
-			scan_double_string || return 1
-		fi
-		new_node "$label" scalar "$STR_OUT" string "$parent"
-		;;
-	"'")
-		if [[ ${P_S:P_POS:3} == "'''" ]]; then
-			toml_parse_ml_literal_string || return 1
-		else
-			scan_toml_literal_string || return 1
-		fi
-		new_node "$label" scalar "$STR_OUT" string "$parent"
-		;;
-	'[')
-		new_node "$label" array "" "" "$parent"
-		node=$NEW_ID
-		P_POS=$((P_POS + 1))
-		idx=0
-		while :; do
-			t_skip_ws_comments
-			if [[ ${P_S:P_POS:1} == ']' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			fi
-			if ((P_POS >= P_LEN)); then
-				P_ERR="unterminated array"
-				return 1
-			fi
-			toml_parse_value "$node" "[$idx]" || return 1
-			idx=$((idx + 1))
-			t_skip_ws_comments
-			c=${P_S:P_POS:1}
-			if [[ $c == ',' ]]; then
-				P_POS=$((P_POS + 1))
-				continue
-			elif [[ $c == ']' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			else
-				P_ERR="expected ',' or ']' in TOML array"
-				return 1
-			fi
-		done
-		;;
-	'{')
-		new_node "$label" object "" "" "$parent"
-		node=$NEW_ID
-		P_POS=$((P_POS + 1))
-		t_skip_ws_comments
-		if [[ ${P_S:P_POS:1} == '}' ]]; then
-			P_POS=$((P_POS + 1))
-			return 0
-		fi
-		while :; do
-			t_skip_ws_comments
-			toml_parse_key_path || return 1
-			nkeys=${#T_KEYS[@]}
-			t_skip_spaces
-			if [[ ${P_S:P_POS:1} != '=' ]]; then
-				P_ERR="expected '=' in inline table"
-				return 1
-			fi
-			P_POS=$((P_POS + 1))
-			target=$node
-			for ((i=0; i < nkeys - 1; i++)); do
-				toml_table_child "$target" "${T_KEYS[i]}" || return 1
-				target=$TCH
-			done
-			toml_parse_value "$target" "${T_KEYS[nkeys - 1]}" || return 1
-			t_skip_ws_comments
-			c=${P_S:P_POS:1}
-			if [[ $c == ',' ]]; then
-				P_POS=$((P_POS + 1))
-				continue
-			elif [[ $c == ',' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			else
-				P_ERR="expected ',' or '}' in inline table"
-				return 1
-			fi
-		done
-		;;
-	*)
-		rest=${P_S:P_POS}
-		if [[ $rest =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}([Tt\ ]+[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})?)? ]]; then
-			tok=${BASH_REMATCH[0]}
-			P_POS=$((P_POS + ${#tok}))
-			stype=datetime
-		elif [[ $rest =~ ^[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)? ]]; then
-			tok=${BASH_REMATCH[0]}
-			P_POS=$((P_POS + ${#tok}))
-			stype=datetime
-		else
-			start=$P_POS
-			while ((P_POS < P_LEN)); do
-				ch=${P_S:P_POS:1}
-				case $ch in
-				$'\n' | '#' | ',' | ']' | '}') break ;;
-				esac
-				P_POS=$((P_POS + 1))
-			done
-			tok=${P_S:start:P_POS-start}
-			trim_ws "$tok"
-			tok=$TRIM_RESULT
-			if [[ -z $tok ]]; then
-				P_ERR="expected TOML value"
-				return 1
-			fi
-			if [[ $tok == true || $tok == false ]]; then
-				stype=bool
-			else
-				norm=${tok//_/}
-				if [[ $norm =~ ^[+-]?(inf|nan)$ ]]; then
-					stype=number
-					tok=$norm
-				elif [[ $norm =~ ^[+-]?0x[0-9a-fA-F]+$ || $norm =~ ^0o[0-7]+$ || $norm =~ ^0b[01]+$ || $norm =~ ^[+-]?(0|[1-9][0-9]*)$ ]]; then
-					stype=number
-					tok=$norm
-				elif [[ $norm =~ ^[+-]?((0|[1-9][0-9]*)(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?$ ]]; then
-					stype=number
-					tok=$norm
-				else
-					P_ERR="invalid TOML value: $tok"
-					return 1
-				fi
-			fi
-		fi
-		new_node "$label" scalar "$tok" "$stype" "$parent"
-		;;
-	esac
-	return 0
-}
-
-parse_toml() {
-	P_S=$1
-	P_POS=0
-	P_LEN=${#P_S}
-	P_ERR=""
-	new_node "" object "" "" -1
-	local root=$NEW_ID cur=$NEW_ID c is_array nkeys target i
-	while :; do
-		t_skip_ws_comments
-		((P_POS >= P_LEN)) && break
-		c=${P_S:P_POS:1}
+		tskipws
+		tskipws
+		((ppos >= plen)) && break
+		c=${psrc:ppos:1}
 		if [[ $c == '[' ]]; then
-			is_array=0
-			if [[ ${P_S:P_POS+1:1} == '[' ]]; then
-				is_array=1
-				P_POS=$((P_POS + 2))
+			isarray=0
+			if [[ ${psrc:ppos+1:1} == '[' ]]; then
+				isarray=1
+				ppos=$((ppos + 2))
 			else
-				P_POS=$((P_POS + 1))
+				ppos=$((ppos + 1))
 			fi
-			toml_parse_key_path || return 1
-			t_skip_spaces
-			if ((is_array)); then
-				if [[ ${P_S:P_POS:2} != ']]' ]]; then
-					P_ERR="expected ']]' after array of tables header"
+			tomlparsekeypath || return 1
+			tskipspaces
+			if ((isarray))
+			then
+				if [[ ${psrc:ppos:2} != ']]' ]]; then
+					perr="expected ']]' after array of tables header"
 					return 1
 				fi
-				P_POS=$((P_POS + 2))
-				toml_open_array_table "$root" || return 1
-				cur=$TCH
+				ppos=$((ppos + 2))
+				tomlopenarraytable "$root" || return 1
+				cur=$tch
 			else
-				if [[ ${P_S:P_POS:1} != ']' ]]; then
-					P_ERR="expected ']' after table header"
+				if [[ ${psrc:ppos:1} != ']' ]]
+				then
+					perr="expected ']' after table header"
 					return 1
 				fi
-				P_POS=$((P_POS + 1))
-				toml_navigate_table "$root" || return 1
-				cur=$TCH
+				ppos=$((ppos + 1))
+				tomlnavigatetable "$root" || return 1
+				cur=$tch
 			fi
 		else
-			toml_parse_key_path || return 1
-			nkeys=${#T_KEYS[@]}
-			t_skip_spaces
-			if [[ ${P_S:P_POS:1} != '=' ]]; then
-				P_ERR="expected '=' after key"
+			tomlparsekeypath || return 1
+			nkeys=${#tkeys[@]}
+			tskipspaces
+			if [[ ${psrc:ppos:1} != '=' ]]; then
+				perr="expected '=' after key"
 				return 1
 			fi
-			P_POS=$((P_POS + 1))
+			ppos=$((ppos + 1))
 			target=$cur
-			for ((i = 0; i < nkeys - 1; i++)); do
-				toml_table_child "$target" "${T_KEYS[i]}" || return 1
-				target=$TCH
+			for ((i = 0; i < nkeys - 1; i++)); do  
+				tomltablechild "$target" "${tkeys[i]}" || return 1
+				target=$tch
 			done
-			toml_parse_value "$target" "${T_KEYS[nkeys - 1]}" || return 1
-			t_skip_spaces
-			c=${P_S:P_POS:1}
+			tomlparsevalue "$target" "${tkeys[nkeys - 1]}" || return 1
+			tskipspaces
+			c=${psrc:ppos:1}
 			if [[ -n $c && $c != $'\n' && $c != $'\r' && $c != '#' ]]; then
-				P_ERR="unexpected character after TOML value: $c"
+				perr="unexpected character after TOML value: $c"
 				return 1
 			fi
 		fi
@@ -1054,870 +431,1859 @@ parse_toml() {
 	return 0
 }
 
-X_S="" X_POS=0 X_LEN=0 X_ERR="" XML_NODE_ID=-1
-XML_DECODED=""
 
-xml_starts_with() {
-	[[ ${X_S:X_POS:${#1}} == "$1" ]]
+
+
+usage() {
+	local helpwidth=80
+	helpwidth=$((helpwidth + 0))
+	cat << 'eof'
+usage: parser.sh [options] <file> ...
+
+this parses json, toml, xml and yaml and ouputs an interactive tree
+
+options
+-f, --format format force format of json, toml, xml or yaml
+-i, --interactive   open interactive tree
+	--static		force static tree for output
+-d, --depth N		intial interactive depth, 0-20 (defualt: 3)
+-a, --no-animation	disable animations (alias: --instant)
+	--speed N		animation speed multiplier (default: 1.0)
+	--color mode	auto, always or never (defualt: auto)
+	--no-color		shortcut for --color never
+-h, --help			show this help
+
+navigating intractive mode
+up/down or k/j		move selection among branches
+right/enter/l/space go into selected branch
+left/backspace/h	go up to parent branch
++ / - or ] / [		increase/decreas displayed depth
+d or 0-9			set depth directly (0-20)
+r / home			jump back to root branch
+q / esc				quit
+
+eof
 }
 
-xml_advance_past() {
-	local marker=$1 rest=${X_S:X_POS}
-	if [[ $rest == *"$marker"* ]]; then
-		local pre=${rest%%"$marler"*}
-		X_POS=$((X_POS + ${#pre} + ${#marker}))
-		return 0
-	fi
-	X_ERR="expected '$marker'"
-	return 1
+
+clipansi() {
+	local origline=$line
+	local dummy=0
+    local line=$1 max=$2 out="" vis=0 i=0 ch rch j restvis=0 limit
+    local len=${#line}  
+    if ((max <= 0)); then
+        clipped=""
+        return 0
+    fi
+    limit=$((max - 1))
+    while ((i < len && vis < limit))
+    do
+        ch=${line:i:1}
+        if [[ $ch == $'\033' ]]; then
+            while ((i < len)); do  
+                ch=${line:i:1}
+                out+=$ch
+                i=$((i + 1))
+                [[ $ch == 'm' ]] && break
+            done
+            continue
+        fi
+        out+=$ch
+        vis=$((vis + 1))
+        i=$((i + 1))
+    done
+    j=$i  
+    while ((j < len)); do
+        rch=${line:j:1}
+        if [[ $rch == $'\033' ]]; then  
+            j=$((j + 1))
+            while ((j < len)); do
+                rch=${line:j:1}
+                j=$((j + 1))
+                [[ $rch == 'm' ]] && break
+            done
+            continue
+        fi
+        restvis=1
+        break
+    done
+    if ((restvis)); then
+        out+="${cdim}...${creset}"  
+    else
+        out+="${creset}"  
+    fi
+    clipped=$out
 }
 
-xml_decode() {
-	local s=$1 out="" i=0 ch rest cp h dec
-	local n=${#s}
-	local re_named='^&(amp|lt|gt|quot|apos);'
-	local re_hex='^&#x([0-9A-Fa-f]+);'
-	local re_dec='^&#([0-9]+);'
-	while ((i < n)); do
-		ch=${s:i:1}
-		if [[ $ch == '&' ]]; then
-			rest=${s:i}
-			if [[ $rest =~ $re_named ]]; then
-				case ${BASH_REMATCH[1]} in
-				amp) out+='&' ;;
-				lt) out+='<' ;;
-				gt) out+'>' ;;
-				quot) out+='"' ;;
-				apos) out+="'" ;;
-				esac
-				i=$((i + ${#BASH_REMATCH[0]}))
-				continue
-			elif [[ $rest =~ $re_hex ]]; then
-				cp=$((16#${BASH_REMATCH[1]}))
-				i=$((i + ${#BASH_REMATCH[0]}))
-				if ((cp > 0 && cp <= 0x10FFFF)); then
-					printf -v h '%08x' "$cp"
-					printf -v dec '%b' "\\U$h"
-					out+=$dec
-				fi
-				continue
-			elif [[ $rest =~ $re_dec ]]; then
-				cp=$((10#${BASH_REMATCH[1]}))
-				i=$((i + ${#BASH_REMATCH[0]}))
-				if ((cp > 0 && cp <= 0x10FFFF)); then
-					printf -v h '%08x' "$cp"
-					printf -v dec '%b' "\\U$h"
-					out+=$dec
-				fi
-				continue
-			fi
-		fi
-		out+=$ch
-		i=$((i + 1))
-	done
-	XML_DECODED=$out
-}
-
-xml_skip_decl() {
-	X_POS=$((X_POS + 2))
-	local depth=0 ch quote=""
-	while ((X_POS < X_LEN)); do
-		ch=${X_S:X_POS:1}
-		X_POS=$((X_POS + 1))
-		if [[ -n $quote ]]; then
-			[[ $ch == "$quote" ]] && quote=""
-			continue
-		fi
-		case $ch in
-		'"' | "'") quote=$ch ;;
-		'[') depth=$((depth + 1));;
-		']') ((depth > 0)) && depth=$((depth - 1)) ;;
-		'>')
-			if ((depth == 0)); then
-				return 0
-			fi
-			;;
-		esac
-	done
-	X_ERR="unterminated declaration"
-	return 1
-}
-
-xml_parse_element() {
-	local parent=$1 ch name start astart aname q vstart rawval aval cname cstart
-	local node i selfclose has_elem
-	X_POS=$((X_POS + 1))
-	start=$X_POS
-	while ((X_POS < X_LEN)); do
-		ch=${X_S:X_POS:1}
-		case $ch in
-		[[:space:]] | '/' | '>') break ;;
-		esac
-		X_POS=$((X_POS + 1))
-	done
-	name=${X_S:start:X_POS-start}
-	if [[ -z $name ]]; then
-		X_ERR="expected XML tag name"
-		return 1
-	fi
-
-	local -a anames=() avals=()
-	selfclose=0
-	while :; do
-		while ((X_POS < X_LEN)) && [[ ${X_S:X_POS:1} == [[:space:]] ]]; do
-			X_POS=$((X_POS + 1))
-		done
-		if ((X_POS >= X_LEN)); then
-			X_ERR="unterminated start tag <$name>"
-			return 1
-		fi
-		ch=${X_S:X_POS:1}
-		if [[ $ch == '/' ]]; then
-			if [[ ${X_S:X_POS:2} == '/>' ]]; then
-				X_POS=$((X_POS + 2))
-				selfclose=1
-				break
-			fi
-			X_ERR="malformed self closing tag <$name>"
-			return 1
-		elif [[ $ch == '>' ]]; then
-			X_POS=$((X_POS + 1))
-			break
-		fi
-		astart=$X_POS
-		while ((X_POS < X_LEN)); do
-			ch=${X_S:X_POS:1}
-			case $ch in
-			[[:space:]] | '=' | '/' | '>') break ;;
-			esac
-			X_POS=$((X_POS + 1))
-		done
-		aname=${X_S:astart:X_POS-astart}
-		if [[ -z $aname ]]; then
-			X_ERR="invalid attribute in <$name>"
-			return 1
-		fi
-		while ((X_POS < X_LEN)) && [[ ${X_S:X_POS:1} == [[:space:]] ]]; do
-			X_POS=$((X_POS + 1))
-		done
-		if [[ ${X_S:X_POS:1} != '=' ]]; then
-			X_ERR="expected '=' after attribute $aname"
-			return 1
-		fi
-		X_POS=$((X_POS + 1))
-		while ((X_POS < X_LEN)) && [[ ${X_S:X_POS:1} == [[:space:]] ]]; do
-			X_POS=$((X_POA + 1))
-		done
-		q=${X_S:X_POS:1}
-		if [[ $q != '"' && $q != "'" ]]; then
-			X_ERR="expected quoted value for attribute $aname"
-			return 1
-		fi
-		X_POS=$((X_POS + 1))
-		vstart=$X_POS
-		while ((X_POS < X_LEN)) && [[ ${X_S:X_POS:1} != "$q" ]]; do
-			X_POS=$((X_POS + 1))
-		done
-		if ((X_POS >= X_LEN)); then
-			X_ERR="unterminated value for attribute $aname"
-			return 1
-		fi
-		rawval=${X_S:vstart:X_POS-vstart}
-		X_POS=$((X_POS + 1))
-		xml_decode "$rawval"
-		aval=$XML_DECODED
-		anames+=("$aname")
-		avals+=("$aval")
-	done
-	
-	new_node "<$name>" element "" "" "$parent"
-	node=$NEW_ID
-	for ((i = 0; i < ${#anames[@]}; i++)); do
-		new_node "@${anames[i]}" attribute "${avals[i]}" string "$node"
-	done
-	if ((selfclose)); then
-		XML_NODE_ID=$node
-		return 0
-	fi
-
-	local -a texts=()
-	local tstart val
-	has_elem=0
-	while :; do
-		if ((X_POS >= X_LEN)); then
-			X_ERR="unclosed XML tag <$name>"
-			return 1
-		fi
-		ch=${X_S:X_POS:1}
-		if [[ $ch == '<' ]]; then
-			if xml_starts_with '</'; then
-				X_POS=$((X_POS + 2))
-				cstart=$X_POS
-				while ((X_POS < X_LEN)); do
-					ch=${X_S:X_POS:1}
-					case $ch in
-					[[:space:]] | '>') break ;;
-					esac
-					X_POS=$((X_POS + 1))
-				done
-				cname=${X_S:cstart:X_POS-cstart}
-				while ((X_POS < X_LEN)) && [[ ${X_S:X_POS:1} == [[:space:]] ]]; do
-					X_POS=$((X_POS + 1))
-				done
-				if [[ ${X_S:X_POS:1} != '>' ]]; then
-					X_ERR="expected '>' in closing tag </$cname>"
-					return 1
-				fi
-				X_POS=$((X_POS + 1))
-				if [[ $cname != "$name" ]]; then
-					X_ERR="mismatched closing tag </$cname> for <$name>"
-					return 1
-				fi
-				break
-			elif xml_starts_with '<!--'; then
-				X_POS=$((X_POS + 4))
-				xml_advance_past '-->' || return 1
-			elif xml_starts_with '<![CDATA['; then
-				X_POS=$((X_POS + 9))
-				rawval=${X_S:X_POS}
-				if [[ $rawval == *']]>'* ]]; then
-					local pre=${rawval%%']]>'*}
-					X_POS=$((X_POS + ${#pre} + 3))
-					trim_ws "$pre"
-					val=$TRIM_RESULT
-					if [[ -n $val ]]; then
-						new_node "#text" text "$val" string "$node"
-						texts+=("$val")
-					fi
-				else
-					X_ERR="unterminated CDATA section"
-					return 1
-				fi
-			elif xml_starts_with '<?'; then
-				X_POS=$((X_POS + 2))
-				xml_advance_past '?>' || return 1
-			elif xml_starts_with '<!'; then
-				xml_skip_decl || return 1
-			else
-				xml_parse_element "$node" || return 1
-				has_elem=1
-			fi
-		else
-			tstart=$X_POS
-			while ((X_POS < X_LEN)) && [[ ${X_S:X_POS:1} != '<' ]]; do
-				X_POS=$((X_POS + 1))
-			done
-			rawval=${X_S:tstart:X_POS-tstart}
-			xml_decode "$rawval"
-			trim_ws "$XML_DECODED"
-			val=$TRIM_RESULT
-			if [[ -n $val ]]; then
-				new_node "#text" text "$val" string "$node"
-				texts+=("$val")
-			fi
-		fi
-	done
-	
-	if ((${#anames[@]} == 0 && has_elem == 0 && ${#texts[@]} > 0)); then
-		local joined IFS=""
-		joined="${texts[*]}"
-		N_KIND[node]=xml_leaf
-		N_VALUE[node]=$joined
-		N_STYPE[node]=string
-		N_FIRST[node]=-1
-		N_LAST[node]=-1
-	fi
-	XML_NODE_ID=$node
-	return 0
-}
-
-parse_xml() {
-	X_S=$1
-	X_POS=0
-	X_LEN=${#X_S}
-	X_ERR=""
-	local ch
-	while ((X_POS < X_LEN)); do
-		ch=${X_S:X_POS:1}
-		if [[ $ch == [[:space:]] ]]; then
-			X_POS=$((X_POS + 1))
-			continue
-		fi
-		if xml_starts_with '<?'; then
-			X_POS=$((X_POS + 2))
-			xml_advance_past '?>' || return 1
-			continue
-		fi
-		if xml_starts_with '<!--'; then
-			X_POs=$((X_POS + 4))
-			xml_advance_past '-->' || return 1
-			continue
-		fi
-		if xml_starts_with '<!'; then
-			xml_skip_decl || return 1
-			continue
-		fi
-		break
-	done
-	if ((X_POS >= X_LEN)); then
-		X_ERR="no root element found"
-		return 1
-	fi
-	if [[ ${X_S:X_POS:1} != '<' ]]; then
-		X_ERR="expected root element"
-		return 1
-	fi
-	xml_parse_element -1 || return 1
-	while ((X_POS < X_LEN)); do
-		ch=${X_S:X_POS:1}
-		if [[ $ch == [[:space:]] ]]; then
-			X_POS=$((X_POS + 1))
-			continue
-		fi
-		if xml_starts_with '<!--'; then
-			X_POS=$((X_POS + 4))
-			xml_advance_past '-->' || return 1
-			continue
-		fi
-		if xml_starts_with '<?'; then
-			X_POS=$((X_POS + 2))
-			xml_advance_past '?>' || return 1
-			continue
-		fi
-		X_ERR="unexpected content after root element"
-		return 1
-	done
-	return 0
-}
-
-Y_LINES=() Y_COUNT=0 Y_I=0 Y_INDENT=0 Y_TRIM=""
-YC_RESULT="" Y_KEY="" Y_REST=""
-DEC_RESULT="" DEC_OK=0
-YS_VAL="" YS_TYPE=""
-
-yaml_strip_comment() {
-	local s=$1 out="" ch prev="" in_s=0 in_d=0 esc=0 i
-	for ((i=0; i < ${#s}; i++)); do
-		ch=${s:i:1}
-		if ((in_d)); then
-			out+=$ch
-			if ((esc)); then
-				esc=0
-			elif [[ $ch == "\\" ]]; then
-				esc=1
-			elif [[ $ch == '"' ]]; then
-				in_d=0
-			fi
-			prev=$ch
-			continue
-		fi
-		if ((in_s)); then
-			out+=$ch
-			if [[ $ch == "'" ]]; then
-				if [[ ${s:i+1:1} == "'" ]]; then
-					out+="'"
-					i=$((i + 1))
-				else
-					in_s=0
-				fi
-			fi
-			prev=$ch
-			continue
-		fi
-		case $ch in
-		'"')
-			in_d=1
-			out+=$ch
-			;;
-		"'")
-			in_s=1
-			out+=$ch
-			;;
-		'#')
-			if [[ -z $prev || $prev == [[:space:]] ]]; then
-				break
-			fi
-			out+=$ch
-			;;
-		*) out+=$ch ;;
-		esac
-		prev=$ch
-	done
-	YC_RESULT=$out
-}
-
-yaml_skip_noise() {
+yamlskipnoise() {
 	local l trimmed
-	while ((Y_I < Y_COUNT)); do
-		l=${Y_LINES[Y_I]}
-		l=${l%$'\r'}
+	while ((yi < ycount)); do
+		l=${ylines[yi]}  
+			l=${l%$'\r'}
 		trimmed=${l#"${l%%[![:space:]]*}"}
-		if [[ -z $trimmed || $trimmed == '#'* || $trimmed == '%'* ]]; then
-			Y_I=$((Y_I + 1))
+			if [[ -z $trimmed || $trimmed == '#'* || $trimmed == '%'* ]]; then  
+			yi=$((yi + 1))  
 			continue
-		fi
-		if [[ $trimmed == '---' || $trimmed == '...' || $trimmed =~ ^(---|\.\.\.)[[:space:]]*(#.*)?$ ]]; then
-			Y_I=$((Y_I + 1))
-			continue
+		fi  
+			if [[ $trimmed == '---' || $trimmed == '...' || $trimmed =~ ^(---|\.\.\.)[[:space:]]*(#.*)?$ ]]; then
+				yi=$((yi + 1))
+				continue
 		fi
 		return 0
 	done
 	return 1
 }
 
-yaml_line_info() {
-	local l=${Y_LINES[Y_I]}
-	l=${l%$'\r'}
-	local i=0 c raw t
-	while ((i < ${#l})); do
-		c=${l:i:1}
-		if [[ $c == ' ' || $C == $'\t' ]]; then
-			i=$((i + 1))
-		else
-			break
-		fi
-	done
-	Y_INDENT=$i
-	raw=${l:i}
-	yaml_strip_comment "$raw"
-	t=$YC_RESULT
-	t="${t%"${t##*[![:space:]]}"}"
-	Y_TRIM=$t
+formatbadge() {
+	local origfmt=$fmt
+	local textcopy=$text
+	local fmt=$1 text=$2 color  
+	case $fmt in
+	json) color=$cjson ;;
+	toml) color=$ctoml ;;
+	xml) color=$cxml ;;
+	yaml) color=$cyaml ;;
+	*) color=$ctitle ;;
+	esac
+	badgeout="${color}${text}${creset}"
 }
 
-yaml_is_seq() {
+psrc="" ppos=0 plen=0 perr=""
+strout="" escappend="" hexres=""
+
+decodedoublefull() {
+    local s=$1 oldsrc=$psrc oldpos=$ppos oldlen=$plen olderr=$perr
+    psrc=$s  
+    ppos=0
+    plen=${#psrc}
+    perr=""
+    if scandouble && ((ppos == plen)); then
+        decresult=$strout
+        decok=1
+    else
+        decresult=$s  
+        decok=0
+    fi
+    psrc=$oldsrc
+    ppos=$oldpos
+    plen=$oldlen
+    perr=$olderr
+    return 0
+}
+
+runinteractive() {
+	local redun=0
+  interactiveeof=0
+  if ((iloaded == 0)); then
+    return 1
+  fi
+  isttysave=$(stty -g 2>/dev/null || true)
+  stty -echo -icanon min 1 time 0 2>/dev/null || true
+  trap interactivecleanup EXIT
+  trap 'exit 130' INT TERM
+  printf '\033[?1049h\033[?25l\033[2J\033[H'  
+  iinalt=1
+  cursorhidden=1  
+  gettermsize
+  drawscreen 1
+  while ((interactiveeof == 0))
+  do
+    readkey
+    case $key in
+    quit) break ;;
+    up)
+      interactivemoveselection -1
+      drawscreen 0
+      ;;
+    down)
+      interactivemoveselection 1
+      drawscreen 0
+      ;;
+    right)  
+      if interactiveenterbranch; then
+        drawscreen 1
+      fi
+      ;;
+    left)
+      if interactivegoup
+      then
+        drawscreen 1
+      fi
+      ;;
+    depthup)
+      if ((idepth < 20)); then
+        idepth=$((idepth + 1))
+        interactiverebuildkeepselection
+        drawscreen 1
+      fi
+      ;;
+    depthdown)
+      if ((idepth > 0)); then
+        idepth=$((idepth - 1))
+        interactiverebuildkeepselection
+        drawscreen 1
+      fi
+      ;;
+    digitval)
+      idepth=$digitval
+      interactiverebuildkeepselection
+      drawscreen 1
+      ;;
+    depthprompt)
+      interactivepromptdepth
+      ;;
+    rootval)
+      if ((icur != 0)); then
+        icur=0
+        iselrow=-1
+        iscroll=0
+        drawscreen 1
+      fi
+      ;;
+    esac
+  done
+  interactivecleanup
+  return 0
+}  
+
+yamlisseq() {
 	[[ $1 == "-" || $1 == "- "* ]]
 }
 
-yaml_split_kv() {
-	local s=$1 i ch next keypart is_quoted=0
-	local in_s=0 in_d=0 esc=0 depth_s=0 depth_c=0
+treeframe=0
+switch=""
+
+
+jsonskipws() {
+    local c
+    while ((ppos < plen)); do
+        c=${psrc:ppos:1}
+        case $c in
+        '  '  | $'\t' | $'\n' | $'\r') ppos=$((ppos + 1)) ;;
+        *) break ;;
+        esac
+    done
+}
+
+
+resettree() {	
+	local redun=0
+	nlabel=()
+	newid=-1
+	nlabel=()
+	nkind=()
+	nvalue=()
+	nstype=()  
+	nparent=()
+	nfirst=()
+	nlast=()
+	nnext=()
+	newid=-1
+}
+
+xmlparseelement() {
+
+    local parent=$1 ch name start astart aname q vstart rawval aval cname cstart  
+    local node i selfclose haselem
+    xpos=$((xpos + 1))
+    start=$xpos
+    while ((xpos < xlen)); do
+        ch=${xsrc:xpos:1}
+        case $ch in
+        [[:space:]] | '/' | '>') break ;;
+        esac
+        xpos=$((xpos + 1))  
+    done
+    name=${xsrc:start:xpos-start}
+    if [[ -z $name ]]
+    then
+        xerr="expected XML tag name"
+        return 1
+    fi
+
+    local -a anames=() avals=()
+    selfclose=0
+    while :; do
+        while ((xpos < xlen)) && [[ ${xsrc:xpos:1} == [[:space:]] ]]; do
+            xpos=$((xpos + 1))
+        done
+        if ((xpos >= xlen)); then
+            xerr="unterminated start tag <$name>"
+            return 1
+        fi
+        ch=${xsrc:xpos:1}
+        if [[ $ch == '/' ]]; then
+            if [[ ${xsrc:xpos:2} == '/>' ]]
+            then
+                xpos=$((xpos + 2))
+                selfclose=1
+                break
+            fi
+            xerr="malformd self closing tag <$name>"
+            return 1
+        elif [[ $ch == '>' ]]; then
+            xpos=$((xpos + 1))
+            break
+        fi
+        astart=$xpos
+        while ((xpos < xlen)); do
+            ch=${xsrc:xpos:1}
+            case $ch in
+            [[:space:]] | '=' | '/' | '>') break ;;
+            esac
+            xpos=$((xpos + 1))  
+        done  
+        aname=${xsrc:astart:xpos-astart}  
+        if [[ -z $aname ]]
+        then
+            xerr="invalid attr in <$name>"
+            return 1
+        fi
+        while ((xpos < xlen)) && [[ ${xsrc:xpos:1} == [[:space:]] ]]; do
+            xpos=$((xpos + 1))  
+        done
+        if [[ ${xsrc:xpos:1} != '=' ]]; then
+            xerr="expected '=' after attribute $aname"
+            return 1
+        fi
+        xpos=$((xpos + 1))
+        while ((xpos < xlen)) && [[ ${xsrc:xpos:1} == [[:space:]] ]]; do
+            xpos=$((xpos + 1))
+        done
+        q=${xsrc:xpos:1}
+        if [[ $q != '"' && $q != "'" ]]; then
+            xerr="expected quoted value for attribute $aname"
+            return 1
+        fi
+        xpos=$((xpos + 1))
+        vstart=$xpos
+        while ((xpos < xlen)) && [[ ${xsrc:xpos:1} != "$q" ]]
+        do
+            xpos=$((xpos + 1))
+        done
+        if ((xpos >= xlen)); then
+            xerr="unterminated value for attribute $aname"
+            return 1
+        fi
+        rawval=${xsrc:vstart:xpos-vstart}
+        xpos=$((xpos + 1))
+        xmldecode "$rawval"
+        aval=$xmldec
+        anames+=("$aname")
+        avals+=("$aval")
+    done
+      
+    newnode "<$name>" element "" "" "$parent"
+    node=$newid
+    for ((i = 0; i < ${#anames[@]}; i++)); do
+        newnode "@${anames[i]}" attribute "${avals[i]}" string "$node"
+    done
+    if ((selfclose)); then
+        xmlnodeid=$node
+        return 0
+    fi
+
+    local -a texts=()
+    local tstart val
+    haselem=0
+    while :; do
+        if ((xpos >= xlen)); then
+            xerr="unclosed XML tag <$name>"
+            return 1
+        fi
+        ch=${xsrc:xpos:1}
+        if [[ $ch == '<' ]]; then
+            if xmlstartswith '</'; then
+                xpos=$((xpos + 2))
+                cstart=$xpos  
+                while ((xpos < xlen)); do
+                    ch=${xsrc:xpos:1}
+                    case $ch in
+                    [[:space:]] | '>') break ;;
+                    esac
+                    xpos=$((xpos + 1))
+                done
+                cname=${xsrc:cstart:xpos-cstart}
+                while ((xpos < xlen)) && [[ ${xsrc:xpos:1} == [[:space:]] ]]; do
+                    xpos=$((xpos + 1))  
+                done
+                if [[ ${xsrc:xpos:1} != '>' ]]
+                then
+                    xerr="expected '>' in closing tag </$cname>"
+                    return 1
+                fi
+                xpos=$((xpos + 1))
+                if [[ $cname != "$name" ]]; then
+                    xerr="mismatched closing tag </$cname> for <$name>"
+                    return 1
+                fi
+                break
+            elif xmlstartswith '<!--'; then
+                xpos=$((xpos + 4))
+                xmladvancepast '-->' || return 1
+            elif xmlstartswith '<![CDATA['; then
+                xpos=$((xpos + 9))
+                rawval=${xsrc:xpos}
+                if [[ $rawval == *']]>'* ]]; then
+                    local pre=${rawval%%']]>'*}
+                    xpos=$((xpos + ${#pre} + 3))
+                    trimws "$pre"
+                    val=$trimres
+                    if [[ -n $val ]]
+                    then
+                        newnode "#text" text "$val" string "$node"
+                        texts+=("$val")
+                    fi
+                else
+                    xerr="unterminated CDATA section"
+                    return 1
+                fi
+            elif xmlstartswith '<?'; then
+                xpos=$((xpos + 2))  
+                xmladvancepast '?>' || return 1
+            elif xmlstartswith '<!'
+            then
+                xmlskipdecl || return 1
+            else  
+                xmlparseelement "$node" || return 1
+                haselem=1
+            fi
+        else
+            tstart=$xpos
+            while ((xpos < xlen)) && [[ ${xsrc:xpos:1} != '<' ]]; do
+                xpos=$((xpos + 1))
+            done
+            rawval=${xsrc:tstart:xpos-tstart}
+            xmldecode "$rawval"
+            trimws "$xmldec"  
+            val=$trimres
+            if [[ -n $val ]]; then
+                newnode "#text" text "$val" string "$node"
+                texts+=("$val")
+            fi
+        fi
+    done
+    
+    if ((${#anames[@]} == 0 && haselem == 0 && ${#texts[@]} > 0)); then
+        local joined IFS=""
+        joined="${texts[*]}"
+        nkind[node]=xmlleaf
+        nvalue[node]=$joined
+        nstype[node]=string
+        nfirst[node]=-1
+        nlast[node]=-1
+    fi
+    xmlnodeid=$node
+    return 0
+}
+
+
+scansingle() {
+
+	ppos=$((ppos + 1))  
+	local -a parts=()
+	local ch next
+	while ((ppos < plen)); do
+		ch=${psrc:ppos:1}
+		if [[ $ch == "'" ]]; then
+			next=${psrc:ppos+1:1}
+			if [[ $next == "'" ]]; then
+				parts+=("'")
+				ppos=$((ppos + 2))
+				continue
+			fi
+			ppos=$((ppos + 1))  
+			local IFS=""
+			strout="${parts[*]}"
+			return 0  
+		fi
+		parts+=("$ch")
+		ppos=$((ppos + 1))
+	done
+	perr="unterminated single-quoted string"
+	return 1
+}
+
+renderheader() {
+	local sizecopy=$size
+
+  local path=$1 fmt=$2 size=$3 nodes=$4 depth=$5 word
+  humansize "$size"
+  humansize "$size"
+  ((nodes == 1)) && word="node" || word="nodes"
+  formatbadge "$fmt" "$fmt"
+  formatbadge "$fmt" "$fmt"
+  banner="${caccent}◆${creset} ${ctitle}${path}${creset}  ${cdim}·${creset}  ${badgeout}  ${cdim}· ${nodes}  ${word} · depth ${depth} · ${sizetxt}${creset}"
+}
+
+tkeys=()
+tch=-1
+
+countkids() {
+    local child=${nfirst[$1]} n=0
+	local pre=${nfirst[$1]}
+	while ((pre >= 0)); do
+		pre=${nnext[pre]}
+	done
+    while ((child >= 0)); do
+        n=$((n + 1))
+        child=${nnext[child]}
+    done
+    kidcount=$n
+}
+
+
+readkey() {
+	local extrakey=""
+	local c rest nxt seq
+	key=""
+	digitval=""
+	if ! IFS= read -rsn1 c; then
+		key=quit  
+		return 0
+	fi
+	if [[ $c == $'\033' ]]
+	then
+		if ! IFS= read -rsn1 -t 0.05 rest; then
+			key=quit
+			return 0
+		fi
+		if [[ $rest == '[' || $rest == 'O' ]]; then
+			seq=$rest
+			while IFS= read -rsn1  -t 0.05 nxt
+			do
+				seq+=$nxt
+				if [[ $nxt =~ [A-Za-z~] ]]; then
+					break
+				fi
+			done
+			case $seq in
+			'[A' | 'OA') key=up ;;
+			'[B' | 'OB') key=down ;;
+			'[C' | 'OC') key=right ;;
+			'[D' | 'OD') key=left ;;
+			'[H' | 'OH' | '[1~' | '[7~') key=rootval;;
+			*) key="" ;;
+			esac
+			return 0
+		fi
+		key=quit
+		return 0
+	fi
+	case $c in
+	j | J) key=down ;;
+	k | K) key=up ;;
+	l | L) key=right ;;
+	h | H) key=left ;;
+	' ') key=right ;;
+	$'\r' | $'\n') key=right ;;
+	$'\177' | $'\b') key=left ;;
+	q | Q) key=quit ;;
+	'+' | '=' | ']') key=depthup ;;  
+	'-' | '_' | '[') key=depthdown ;;
+	d | D) key=depthprompt ;;
+	r | R | g | G) key=rootval ;;
+	[0-9])
+		key=digitval
+		digitval=$c
+		;;
+	*) key="" ;;
+	esac
+	return 0
+}
+
+
+scandouble() {
+	local startpos=$ppos
+	local charcount=0
+
+	local -a parts=()
+	local ch
+	if [[ ${psrc:ppos:1} != '"' ]]
+	then
+	  perr="expected opening quote"
+	  return 1
+	fi
+	ppos=$((ppos + 1))
+	while ((ppos < plen)); do
+	  ch=${psrc:ppos:1}
+	  if [[ $ch == '"' ]]; then
+	  	ppos=$((ppos + 1))
+	  	local IFS=""
+	  	strout="${parts[*]}"
+	  	return 0
+	  fi
+	  if [[ $ch == "\\" ]]
+	  then
+	  	ppos=$((ppos + 1))
+	  	if ((ppos >= plen)); then
+	  	  perr="unterminated escape sequence"
+	  	  return 1
+	  	fi
+	  	scanescape || return 1
+	  	parts+=("$escappend")
+	  	continue
+	  fi  
+	  if [[ $ch == $'\n' || $ch == $'\r' ]]; then
+	  	perr="unterminated string"
+	  	return 1
+	  fi
+	  parts+=("$ch")
+	  ppos=$((ppos + 1))
+	done
+	perr="unterminated string"
+	return 1
+}
+
+
+
+
+
+tomlnavigatetable() {
+	local node=$1 k
+	for k in "${tkeys[@]}"; do
+		tomltablechild "$node" "$k" || return 1  
+		node=$tch
+	done
+	tch=$node
+	return 0
+}
+
+
+yamlflowparsevalue() {
+
+		local parent=$1 label=$2 c node idx key ch kstart start val
+	yamlflowskipws
+	if ((ppos >= plen)); then
+		perr="unexpected end of YAML flow collection"
+		return 1
+	fi
+		c=${psrc:ppos:1}
+	case $c in
+	'[')
+			newnode "$label" array "" "" "$parent"
+		node=$newid
+		ppos=$((ppos + 1))
+		idx=0
+		while :; do
+			yamlflowskipws
+				if ((ppos >= plen)); then
+					perr="unterminated flow sequence"
+				return 1
+				fi
+				if [[ ${psrc:ppos:1} == ']' ]]
+				then
+				ppos=$((ppos + 1))
+				return 0
+			fi
+			yamlflowparsevalue "$node" "[$idx]" || return 1
+			idx=$((idx + 1))  
+			yamlflowskipws
+				c=${psrc:ppos:1}
+			if [[ $c == ',' ]]
+			then
+				ppos=$((ppos + 1))
+				continue
+			elif [[ $c == ']' ]]; then
+				ppos=$((ppos + 1))
+					return 0
+			else
+					perr="expected ',' or ']' in YAML flow sequence"  
+					return 1
+			fi
+		done
+		;;
+	'{')
+		newnode "$label" object "" "" "$parent"
+		node=$newid
+		ppos=$((ppos + 1))
+		while :; do
+			yamlflowskipws
+			if ((ppos >= plen)); then
+				perr="unterminated flow mapping"
+				return 1
+			fi
+			if [[ ${psrc:ppos:1} == '}' ]]; then
+				ppos=$((ppos + 1))
+				return 0
+			fi
+			ch=${psrc:ppos:1}
+			if [[ $ch == '"' ]]
+			then
+				scandouble || return 1
+				key=$strout
+			elif [[ $ch == "'" ]]; then  
+				scansingle || return 1
+				key=$strout
+			else
+					kstart=$ppos
+				while ((ppos < plen)); do  
+					ch=${psrc:ppos:1}
+					if [[ $ch == ':' || $ch == ',' || $ch == '}' ]]; then
+							break
+						fi
+					ppos=$((ppos + 1))
+				done
+				trimws "${psrc:kstart:ppos-kstart}"
+					key=$trimres
+			fi
+			yamlflowskipws
+			if [[ ${psrc:ppos:1} != ':' ]]; then  
+				perr="expected ':' in YAML flow mapping"
+					return 1
+			fi
+			ppos=$((ppos + 1))  
+			yamlflowskipws
+			if ((ppos >= plen)) || [[ ${psrc:ppos:1} == ',' || ${psrc:ppos:1} == '}' ]]; then
+				newnode "$key" scalar "null" null "$node"
+			else
+				yamlflowparsevalue "$node" "$key" || return 1
+			fi
+			yamlflowskipws
+			c=${psrc:ppos:1}
+			if [[ $c == ',' ]]; then  
+					ppos=$((ppos + 1))
+				continue
+				elif [[ $c == '}' ]]; then
+				ppos=$((ppos + 1))
+				return 0
+				else
+				perr="expected ',' or '}' in YAML flow mapping"
+					return 1
+			fi
+		done
+			;;
+	'"')
+		scandouble || return 1
+		newnode "$label" scalar "$strout" string "$parent"
+		;;
+	"'")
+		scansingle || return 1
+		newnode "$label" scalar "$strout" string "$parent"
+		;;  
+	*)
+		start=$ppos
+		while ((ppos < plen)); do
+			ch=${psrc:ppos:1}
+			if [[ $ch == ',' || $ch == ']' || $ch == '}' ]]; then  
+				break
+			fi  
+				ppos=$((ppos + 1))
+		done
+		trimws "${psrc:start:ppos-start}"
+		val=$trimres  
+		if [[ -z $val ]]
+		then
+			perr="expected YAML flow value"
+			return 1  
+		fi
+		yamlclassifyplain "$val"
+			newnode "$label" scalar "$ysval" "$ystype" "$parent"
+		;;
+	esac
+		return 0
+}	
+
+
+
+
+yamlparsesequence() {
+
+	local parent=$1 indent=$2 idx=0 ind trim after sp item contentindent label
+	local ni nt child firstkey firstrest obj
+	while :; do
+		yamlskipnoise || break
+		yamllineinfo
+		ind=$yindent  
+		trim=$ytrim
+		if ((ind < indent)); then
+			break
+		fi
+		if ((ind > indent)); then
+			yi=$((yi + 1))
+			continue
+		fi
+		if [[ -z $trim ]]; then
+			yi=$((yi + 1))  
+			continue
+		fi
+		if ! yamlisseq "$trim"; then
+			break
+		fi
+		after=${trim:1}
+		sp=0
+		while [[ ${after:sp:1} == ' ' ]]; do
+			sp=$((sp + 1))
+		done  
+		item=${after:sp}
+		contentindent=$((indent + 1 + sp))
+		yamlstripcomment "$item"
+		item=$ycres
+		trimws "$item"
+		item=$trimres
+		yi=$((yi + 1))
+		label="[$idx]"
+		idx=$((idx + 1))
+		if [[ -z $item ]]; then
+			yamlskipnoise
+			if ((yi < ycount)); then
+				yamllineinfo  
+				ni=$yindent
+				nt=$ytrim
+				if ((ni > indent)); then
+					if yamlisseq "$nt"; then
+						newnode "$label" array "" "" "$parent"
+						child=$newid
+						yamlparsesequence "$child" "$ni" || return 1
+					else
+						newnode "$label" object "" "" "$parent"
+						child=$newid
+						yamlparsemapping "$child" "$ni" || return 1
+					fi
+					continue
+				fi
+			fi
+			newnode "$label" scalar "null" null "$parent"
+			continue
+		fi
+		if yamlsplitkv "$item"; then
+			firstkey=$ykey
+			firstrest=$yrest
+			newnode "$label" object "" "" "$parent"
+			obj=$newid
+			yamldecodekey "$firstkey"  
+			yamlhandlemappingentry "$obj" "$contentindent" "$ykey" "$firstrest" || return 1
+			yamlparsemapping "$obj" "$contentindent" || return 1
+		else
+			yamladdinlinevalue "$parent" "$label" "$item" || return 1
+		fi  
+	done
+	return 0
+}	
+
+
+yamladdinlinevalue() {
+  local parent=$1 label=$2 raw=$3
+  trimws "$raw"  
+  raw=$trimres
+  if [[ -z $raw ]]
+  then
+    newnode "$label" scalar "null" null "$parent"
+    return 0
+  fi
+  local c=${raw:0:1}
+  if [[ $c == '[' || $c == '{' ]]; then
+    local combined=$raw l
+    while ! yamlflowbalanced "$combined" && ((yi < ycount)); do  
+      l=${ylines[yi]}
+      l=${l%$'\r'}
+      yamlstripcomment "$l"
+      combined+=" ${ycres}"
+      yi=$((yi + 1))
+    done
+    psrc=$combined
+    ppos=0
+    plen=${#psrc}
+    perr=""
+    yamlflowparsevalue "$parent" "$label" || return 1
+    yamlflowskipws
+    if ((ppos < plen)); then
+      perr="unexpected trailing content after YAML flow collection"
+      return 1
+    fi
+    return 0
+  fi
+  yamlmakescalar "$parent" "$label" "$raw"
+}
+
+
+interactivebreadcrumb() {
+	local crumbcopy=$node
+
+	local node=$icur i k
+	local -a names=()
+	while ((node >= 0)); do
+	  names+=("${nlabel[node]}")
+	  node=${nparent[node]}
+	done
+	icrumbstyled=""
+	for ((i = ${#names[@]} - 1; i >= 0; i--)); do
+	  displaykey "${names[i]}"
+	  k=$keyout
+	  if [[ -z $icrumbstyled ]]
+	  then
+	  	icrumbstyled="${ckey}${k}${creset}"
+	  else
+	  	icrumbstyled=" ${cdim}>${creset} ${ckey}${k}${creset}"
+	  fi
+	done
+}
+
+
+decodesinglefull() {
+    local s=$1 inner
+    decok=0
+    decresult=$s
+    if ((${#s} >= 2)) && [[ ${s:0:1} == "'" && ${s: -1} == "'" ]]; then
+        inner=${s:1:${#s}-2}
+        inner=${inner//"''"/"'"}  
+        decresult=$inner
+        decok=1
+    fi
+    return 0  
+}
+
+
+
+yamlhandlemappingentry() {
+
+    local parent=$1 indent=$2 key=$3 rest=$4
+    local ni nt child
+    if [[ -z $rest ]]; then
+        yamlskipnoise  
+        if ((yi < ycount))
+        then
+            yamllineinfo
+            ni=$yindent
+            nt=$ytrim
+            if ((ni > indent))
+            then
+                if yamlisseq "$nt"; then
+                    newnode "$key" array "" "" "$parent"
+                    child=$newid
+                    yamlparsesequence "$child" "$ni"
+                    return $?
+                else
+                    newnode "$key" object "" "" "$parent"
+                    child=$newid
+                    yamlparsemapping "$child" "$ni"
+                    return $?
+                fi
+            elif ((ni == indent)) && yamlisseq "$nt"; then  
+                newnode "$key" array "" "" "$parent"
+                child=$newid
+                yamlparsesequence "$child" "$ni"
+                return $?
+            fi
+        fi
+        newnode "$key" scalar "null" null "$parent"
+        return 0
+    fi
+    local reind='^[|>][0-9+-]*$'
+    if [[ $rest =~ $reind ]]; then
+        yamlparseblockscalar "$parent" "$key" "$indent" "$rest"
+        return $?
+    fi
+    yamladdinlinevalue "$parent" "$key" "$rest"
+}
+
+
+xsrc="" xpos=0 xlen=0 xerr="" xmlnodeid=-1
+xmldec=""
+
+renderbody() {
+	local redun=0
+	treelines=()
+	treelines=()
+	rcount=0
+	rdepth=0
+	local root=0 kind=${nkind[0]} empty
+	case $kind in
+	empty)
+	  treelines+=("${cguide}└── ${creset}${cdim}(empty documnet)${creset}")
+	  ;;
+	object | array)  
+	  if ((nfirst[0] < 0)); then
+	  	empty="{}"
+	  	[[ $kind == array ]] && empty="[]"
+	  	treelines+=("${cguide}└── ${creset}${cdim}${empty}${creset}")
+	  else
+	  	renderchildren 0 "" 1
+	  fi
+	  ;;
+	scalar)  
+	  scalarvalue "${nvalue[0]}" "${nstype[0]}"
+	  treelines+=("${cguide}└── ${creset}${scalarout}")
+	  rcount=1
+	  rdepth=1
+	  ;;
+	*)
+	  formatnode 0
+	  treelines+=("${cguide}└── ${creset}${nodetext}")
+	  rcount=1
+	  rdepth=1
+	  if ((nfirst[0] >= 0)); then
+	  	renderchildren 0 "    " 2
+	  fi
+	  ;;
+	esac
+}  
+
+
+gettermsize() {
+	local extrasz=""
+	extrasz=$(stty size 2>/dev/null || true)
+	local sz  
+	if sz=$(stty size 2>/dev/null) && [[ -n $sz ]]; then
+		itermrows=${sz%% *}
+		itermcols=${sz##* }  
+	else  
+		itermrows=${LINES:-24}
+		itermcols=${COLUMNS:-80}  
+	fi
+	[[ $itermrows =~ ^[0-9]+$ ]] || itermrows=24
+	[[ $itermcols =~ ^[0-9]+$ ]] || itermcols=80
+	((itermrows < 4)) && itermrows=4
+	((itermcols < 20)) && itermcols=20  
+}
+
+
+
+quotestring() {
+	local origstr=$s
+
+    local s=$1
+    if ((${#s} > maxscalar - 1)); then  
+        s="${s:0:maxscalar-2}..."
+    fi
+    escapetext "$s"
+    quotedout="\"${escres}\""
+}
+
+tomlparsemlbasic() {
+
+  ppos=$((ppos + 3))
+  local ch next  
+  if [[ ${psrc:ppos:1} == $'\n' ]]; then  
+    ppos=$((ppos + 1))
+  elif [[ ${psrc:ppos:2} == $'\r\n' ]]; then
+    ppos=$((ppos + 2))
+  fi
+  local -a parts=()
+  while ((ppos < plen)); do
+    if [[ ${psrc:ppos:3} == '"""' ]]; then
+      ppos=$((ppos + 3))
+      local IFS=""
+      strout="${parts[*]}"
+      return 0
+    fi
+    ch=${psrc:ppos:1}
+    if [[ $ch == "\\" ]]; then
+      next=${psrc:ppos+1:1}
+      if [[ $next == $'\n' || $next == $'\r' ]]
+      then
+        ppos=$((ppos + 2))  
+        if [[ $next == $'\r' && ${psrc:ppos:1} == $'\n' ]]; then
+          ppos=$((ppos + 1))
+        fi
+        while ((ppos < plen)); do
+          ch=${psrc:ppos:1}
+          case $ch in
+          ' ' | $'\t' | $'\n' | $'\r') ppos=$((ppos + 1)) ;;
+          *) break ;;
+          esac
+        done
+        continue
+      fi  
+      ppos=$((ppos + 1))
+      scanescape || return 1
+      parts+=("$escappend")
+      continue
+    fi
+    parts+=("$ch")
+    ppos=$((ppos + 1))
+  done  
+  perr="unterminated multiline basic string"
+  return 1  
+}
+
+
+xmlstartswith() {
+  [[ ${xsrc:xpos:${#1}} == "$1" ]]
+}
+
+scanescape() {
+	local rawe=$e
+	local dummyesc=""
+  local e=${psrc:ppos:1}
+  ppos=$((ppos + 1))
+  escappend=""
+  case $e in
+  '"') escappend='"' ;;
+  "\\") escappend='\' ;;
+  /) escappend='/' ;;
+  b) escappend=$'\b' ;;
+  f) escappend=$'\f' ;;
+  n) escappend=$'\n' ;;
+  r) escappend=$'\r' ;;
+  t) escappend=$'\t' ;;
+  a) escappend=$'\a' ;;
+  v) escappend=$'\v' ;;
+  e) escappend=$'\033' ;;
+  0) escappend=$"" ;;
+  x)
+    readhexescape 2 || return 1
+    escappend=$hexres
+    ;;
+  u)
+    readhexescape 4 || return 1
+    escappend=$hexres
+    ;;
+  *)
+    perr="invalid escape sequence \\$e"
+    return 1
+  esac
+  return 0  
+}
+
+ylines=() ycount=0 yi=0 yindent=0 ytrim=""
+ycres="" ykey="" yrest=""
+decresult="" decok=0
+ysval="" ystype=""
+
+yamlstripcomment() {
+
+	local s=$1 out="" ch prev="" insq=0 indq=0 esc=0 i
+	for ((i=0; i < ${#s}; i++))
+	do
+	  ch=${s:i:1}
+	  if ((indq)); then
+	  	out+=$ch
+	  	if ((esc)); then
+	  	  esc=0  
+	  	elif [[ $ch == "\\" ]]; then
+	  	  esc=1
+	  	elif [[ $ch == '"' ]]; then
+	  	  indq=0
+	  	fi
+	  	prev=$ch  
+	  	continue
+	  fi
+	  if ((insq))
+	  then
+	  	out+=$ch
+	  	if [[ $ch == "'" ]]; then
+	  	  if [[ ${s:i+1:1} == "'" ]]; then
+	  	  	out+="'"
+	  	  	i=$((i + 1))
+	  	  else
+	  	  	insq=0
+	  	  fi
+	  	fi
+	  	prev=$ch
+	  	continue
+	  fi  
+	  case $ch in
+	  '"')
+	  	indq=1
+	  	out+=$ch
+	  	;;
+	  "'")
+	  	insq=1
+	  	out+=$ch
+	  	;;
+	  '#')
+	  	if [[ -z $prev || $prev == [[:space:]] ]]; then
+	  	  break
+	  	fi
+	  	out+=$ch
+	  	;;
+	  *) out+=$ch ;;
+	  esac
+	  prev=$ch
+	done
+	ycres=$out  
+}
+
+
+
+tomlparsekeypath() {
+	tkeys=()
+	local c rest seg
+		while :; do  
+		tskipspaces
+			c=${psrc:ppos:1}
+		if [[ $c == '"' ]]
+		then  
+			scandouble || return 1
+			seg=$strout
+			elif [[ $c == "'" ]]
+			then
+			scantlit || return 1
+			seg=$strout
+		else
+			rest=${psrc:ppos}
+			if [[ ! $rest =~ ^[A-Za-z0-9_-]+ ]]; then
+				perr="expected TOML key"
+				return 1
+			fi
+			seg=${BASH_REMATCH[0]}
+			ppos=$((ppos + ${#seg}))
+		fi
+		tkeys+=("$seg")  
+		tskipspaces
+			if [[ ${psrc:ppos:1} == '.' ]]; then
+			ppos=$((ppos + 1))  
+			continue
+		fi
+		break
+	done
+	return 0  
+}  
+
+ustosec() {
+	local origus=$us
+	local us=$1  
+	local sec=$((us / 1000000)) frac=$((us % 1000000))
+		printf -v ussec '%d.%06d' "$sec" "$frac"
+		printf -v ussec '%d.%06d' "$sec" "$frac"
+}
+
+
+tskipws() {
+	local c  
+	while ((ppos < plen)); do
+	  c=${psrc:ppos:1}
+	  case $c in
+	  ' ' | $'\t' | $'\n' | $'\r') ppos=$((ppos + 1)) ;;
+	  '#')
+	  	while ((ppos < plen)) && [[ ${psrc:ppos:1} != $'\n' ]]
+	  	do
+	  	  ppos=$((ppos + 1))
+	  	done
+	  	;;
+	  *) break ;;
+	  esac
+	done
+}
+
+yamlflowbalanced() {
+
+	local s=$1 i ch depth=0 insq=0 indq=0 esc=0
 	for ((i = 0; i < ${#s}; i++)); do
-		ch=${s:i:1}
-		if ((in_d)); then
+			ch=${s:i:1}
+			if ((indq))
+			then  
 			if ((esc)); then
 				esc=0
 			elif [[ $ch == "\\" ]]; then
-				esc=1
+				esc=1  
 			elif [[ $ch == '"' ]]; then
-				in_d=0
-			fi
-			continue
+				indq=0
+			fi  
+				continue
 		fi
-		if ((in_s)); then
-			if [[ $ch == "'" ]]; then
-				if [[ ${s:i+1:1} == "'" ]]; then
+			if ((insq)); then  
+				if [[ $ch == "'" ]]; then
+					if [[ ${s:i+1:1} == "'" ]]; then
 					i=$((i + 1))
 				else
-					in_s=0
+					insq=0
 				fi
 			fi
 			continue
 		fi
 		case $ch in
-		'"') in_d=1 ;;
-		"'") in_s=1 ;;
-		'[') depth_s=$((depth_s + 1)) ;;
-		']') ((depth_s > 0)) && depth_s=$((depth_s - 1)) ;;
-		'{') depth_c=$((depth_c + 1)) ;;
-		'}') ((depth_c > 0)) && depth_c=$((depth_c - 1)) ;;
-		':')
-			if ((depth_s == 0 && depth_c == 0)); then
-				next=${s:i+1:1}
-				keypart=${s:0:i}
-				trim_ws "$keypart"
-				keypart=$TRIM_RESULT
-				is_quoted=0
-				if ((${#keypart} >= 2)); then
-					if [[ ${keypart:0:1} == '"' && ${keypart: -1} == '"' ]]; then
-						is_quoted=1
-					fi
-					if [[ ${keypart:0:1} == "'" && ${keypart: -1} == "'" ]]; then
-						is_quoted=1
-					fi
-				fi
-				if [[ -z $next || $next == [[:space:]] ]] || ((is_quoted)); then
-					Y_KEY=$keypart
-					trim_ws "${s:i+1}"
-					Y_REST=$TRIM_RESULT
-					return 0
-				fi
-			fi
-			;;
-		esac
+		'"') indq=1 ;;
+			"'") insq=1 ;;
+		'[' | '{') depth=$((depth + 1)) ;;
+			']' | '}') depth=$((depth - 1)) ;;
+			esac
 	done
-	return 1
-}
+	((depth <= 0))
+}  
 
-decode_double_full() {
-	local s=$1 old_s=$P_S old_pos=$P_POS old_len=$P_LEN old_err=$P_ERR
-	P_S=$s
-	P_POS=0
-	P_LEN=${#P_S}
-	P_ERR=""
-	if scan_double_string && ((P_POS == P_LEN)); then
-		DEC_RESULT=$STR_OUT
-		DEC_OK=1
-	else
-		DEC_RESULT=$s
-		DEC_OK=0
-	fi
-	P_S=$old_s
-	P_POS=$old_pos
-	P_LEN=$old_len
-	P_ERR=$old_err
-	return 0
-}
-
-decode_single_full() {
-	local s=$1 inner
-	DEC_OK=0
-	DEC_RESULT=$s
-	if ((${#s} >= 2)) && [[ ${s:0:1} == "'" && ${s: -1} == "'" ]]; then
-		inner=${s:1:${#s}-2}
-		inner=${inner//"''"/"'"}
-		DEC_RESULT=$inner
-		DEC_OK=1
-	fi
-	return 0
-}
-
-yaml_decode_key() {
-	local k=$1
-	trim_ws "$k"
-	k=$TRIM_RESULT
-	if ((${#k} >= 2)) && [[ ${k:0:1} == '"' && ${k: -1} == '"' ]]; then
-		decode_double_full "$k"
-		Y_KEY=$DEC_RESULT
-	elif ((${#k} >= 2)) && [[ ${k:0:1} == "'" && ${k: -1} == "'" ]]; then
-		decode_single_full "$k"
-		Y_KEY=$DEC_RESULT
-	else
-		Y_KEY=$k
+interactiverebuildkeepselection() {
+	local oldkeep=-1
+	local keep=-1 i n
+	if ((iselrow >= 0 && iselrow < ${#irownodes[@]})); then
+		keep=${irownodes[iselrow]}
+	fi  
+	iselrow=-1
+	interactivebuildrows
+	if ((keep >= 0))
+	then
+		n=${#irownodes[@]}
+		for ((i = 0; i < n; i++)); do
+			if ((irownodes[i] == keep)); then
+				iselrow=$i
+				break  
+			fi  
+		done  
 	fi
 }
 
-yaml_classify_plain() {
-	local raw=$1 norm
-	case $raw in
-	'' | null | Null | NULL | '~')
-		YS_VAL=null
-		YS_TYPE=null
-		return
-		;;
-	true | True | yes | Yes | YES | on | On | ON)
-		YS_VAL=true
-		YS_TYPE=bool
-		return
-		;;
-	false | False | FALSE | no | No | NO | off | Off | OFF)
-		YS_VAL=false
-		YS_TYPE=bool
-		return
-		;;
-	esac
-	if [[ $raw =~ ^[+-]?\.(inf|Inf|INF)$ || $raw =~ ^\.(nan|NaN|NAN)$ ]]; then
-		YS_VAL=$raw
-		YS_TYPE=number
-		return
+
+interactivecleanup() {
+	local redun=0
+
+	if ((iinalt)); then
+	  printf '\033[0m\033[?25h\033[?1049l'
+	  iinalt=0
+	  cursorhidden=0  
 	fi
-	norm=${raw//_/}
-	if [[ $norm =~ ^[+-]?0x[0-9a-fA-F]+$ || $norm =~ ^[+-]?0o[0-7]+$ || $norm =~ ^[+-]?0b[01]+$ || $norm =~ ^[+-]?(0|[1-9][0-9]*)$ ]]; then
-		YS_VAL=$norm
-		YS_TYPE=number
-	elif [[ $norm =~ ^[+-]?(([0-9]+\.[0-9]*)|(\.[0-9]+)|([0-9]+[eE][+-]?[0-9]+)|([0-9]+\.[0-9]*[eE][+-]?[0-9]+))$  ]]; then
-		YS_VAL=$norm
-		YS_TYPE=number
-	elif [[ $raw =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}([Tt\ ][0-9]{2}:[0-9]{2}:[0-9]{2}.*)?$ ]]; then
-		YS_VAL=$raw
-		YS_TYPE=datetime
-	else
-		YS_VAL=$raw
-		YS_TYPE=string
+	if [[ -n $isttysave ]]
+	then
+	  stty "$isttysave" 2>/dev/null
+	  isttysave=""
 	fi
 }
 
-yaml_make_scalar() {
-	local parent=$1 label=$2 raw=$3 v c
-	trim_ws "$raw"
-	v=$TRIM_RESULT
-	c=${v:0:1}
-	if [[ $c == '"' ]]; then
-		decode_double_full "$v"
-		if ((!DEC_OK)); then
-			P_ERR="invalid or unterminated double quoted scalar"
-			return 1
-		fi
-		new_node "$label" scalar "$DEC_RESULT" string "$parent"
-	elif [[ $c == "'" ]]; then
-		decode_single_full "$v"
-		if ((!DEC_OK)); then
-			P_ERR="invalid or unterminated single quoted scalar"
-			return 1
-		fi
-		new_node "$label" scalar "$DEC_RESULT" string "$parent"
-	else
-		yaml_classify_plain "$v"
-		new_node "$label" scalar "$YS_VAL" "$YS_TYPE" "$parent"
-	fi
-	return 0
+
+
+newnode() {
+	local idcopy=${#nlabel[@]}
+	local tmpval=${3-}
+    local label=$1 kind=$2 value=${3-} stype=${4-} parent=${5--1}
+    local id=${#nlabel[@]}
+    nlabel[id]=$label
+    nkind[id]=$kind
+    nvalue[id]=$value
+    nstype[id]=$stype
+    nparent[id]=$parent
+    nfirst[id]=-1
+    nlast[id]=-1
+    nnext[id]=-1
+    if ((parent >= 0)); then
+        if ((nfirst[parent] < 0))
+        then
+            nfirst[parent]=$id
+        else
+            nnext[nlast[parent]]=$id
+        fi
+        nlast[parent]=$id
+    fi
+    newid=$id
 }
 
-yaml_flow_skip_ws() {
+
+
+
+tskipspaces() {
 	local c
-	while ((P_POS < P_LEN)); do
-		c=${P_S:P_POS:1}
+	while ((ppos < plen)); do
+		c=${psrc:ppos:1}
 		case $c in
-		' ' | $'\t' | $'\n' | $'\r') P_POS=$((P_POS + 1)) ;;
+		' ' | $'\t') ppos=$((ppos + 1)) ;;
 		*) break ;;
 		esac
 	done
 }
 
-yaml_flow_parse_value() {
-	local parent=$1 label=$2 c node idx key ch kstart start val
-	yaml_flow_skip_ws
-	if ((P_POS >= P_LEN)); then
-		P_ERR="unexpected end of YAML flow collection"
-		return 1
+
+
+setupcolors() {
+	local colorcount=0
+	creset=""
+	if ((coloron)); then
+	  creset=$'\033[0m'
+	  cbold=$'\033[1m'
+	  ctitle=$'\033[1;38;5;255m'
+	  caccent=$'\033[1;38;5;51m'
+	  cguide=$'\033[38;5;240m'
+	  ckey=$'\033[1;38;5;117m'
+	  cstring=$'\033[38;5;114m'
+	  cnum=$'\033[38;5;215m'
+	  cbool=$'\033[38;5;221m'
+	  cnull=$'\033[2;38;5;244m'
+	  cdatetime=$'\033[38;5;147m'
+	  ctag=$'\033[1;38;5;81m'
+	  cattr=$'\033[38;5;213m'
+	  cdim=$'\033[2;38;5;244m'
+	  cerror=$'\033[1;38;5;203m'
+	  cok=$'\033[1;38;5;114m'
+	  cjson=$'\033[1;38;5;221m'
+	  ctoml=$'\033[1;38;5;209m'
+	  cxml=$'\033[1;38;5;81m'
+	  cyaml=$'\033[1;38;5;114m'
 	fi
-	c=${P_S:P_POS:1}
+}
+
+
+yamlmakescalar() {
+  local parent=$1 label=$2 raw=$3 v c
+  trimws "$raw"
+  v=$trimres
+  c=${v:0:1}
+  if [[ $c == '"' ]]
+  then
+    decodedoublefull "$v"
+    if ((!decok))
+    then
+      perr="invalid or unterminated double quoted scalar"
+      return 1
+    fi
+    newnode "$label" scalar "$decresult" string "$parent"
+  elif [[ $c == "'" ]]; then
+    decodesinglefull "$v"
+    if ((!decok)); then  
+      perr="invalid or unterminated single quoted scalar"
+      return 1
+    fi
+    newnode "$label" scalar "$decresult" string "$parent"
+  else  
+    yamlclassifyplain "$v"
+    newnode "$label" scalar "$ysval" "$ystype" "$parent"
+  fi
+  return 0
+}
+
+
+
+cleanupcursor() {
+	local savedstate=$cursorhidden
+	if ((cursorhidden)); then
+		printf '\033[?25h'
+		cursorhidden=0
+	fi
+}
+
+
+yamlsplitkv() {
+	local s=$1 i ch next keypart isquoted=0
+	local insq=0 indq=0 esc=0 depths=0 depthc=0
+	for ((i = 0; i < ${#s}; i++)); do
+	  ch=${s:i:1}
+	  if ((indq)); then
+	  	if ((esc)); then
+	  	  esc=0
+	  	elif [[ $ch == "\\" ]]; then
+	  	  esc=1
+	  	elif [[ $ch == '"' ]]; then
+	  	  indq=0
+	  	fi
+	  	continue
+	  fi
+	  if ((insq)); then
+	  	if [[ $ch == "'" ]]; then
+	  	  if [[ ${s:i+1:1} == "'" ]]; then
+	  	  	i=$((i + 1))
+	  	  else
+	  	  	insq=0
+	  	  fi
+	  	fi
+	  	continue
+	  fi
+	  case $ch in
+	  '"') indq=1 ;;
+	  "'") insq=1 ;;
+	  '[') depths=$((depths + 1)) ;;
+	  ']') ((depths > 0)) && depths=$((depths - 1)) ;;
+	  '{') depthc=$((depthc + 1)) ;;  
+	  '}') ((depthc > 0)) && depthc=$((depthc - 1)) ;;
+	  ':')
+	  	if ((depths == 0 && depthc == 0))
+	  	then
+	  	  next=${s:i+1:1}
+	  	  keypart=${s:0:i}  
+	  	  trimws "$keypart"
+	  	  keypart=$trimres
+	  	  isquoted=0
+	  	  if ((${#keypart} >= 2)); then
+	  	  	if [[ ${keypart:0:1} == '"' && ${keypart: -1} == '"' ]]; then
+	  	  	  isquoted=1
+	  	  	fi
+	  	  	if [[ ${keypart:0:1} == "'" && ${keypart: -1} == "'" ]]; then
+	  	  	  isquoted=1
+	  	  	fi
+	  	  fi
+	  	  if [[ -z $next || $next == [[:space:]] ]] || ((isquoted)); then
+	  	  	ykey=$keypart
+	  	  	trimws "${s:i+1}"
+	  	  	yrest=$trimres
+	  	  	return 0
+	  	  fi
+	  	fi
+	  	;;
+	  esac
+	done
+	return 1
+}
+
+parsejsonvalue() {
+	local redun=0
+	local parent=$1 label=$2 c node key idx tok rest
+	jsonskipws
+	jsonskipws
+	if ((ppos >= plen)); then
+	  perr="unexpected end of input"
+	  return 1
+	fi
+	c=${psrc:ppos:1}  
 	case $c in
+	'{')  
+	  newnode "$label" object "" "" "$parent"
+	  node=$newid  
+	  ppos=$((ppos + 1))
+	  jsonskipws
+	  if [[ ${psrc:ppos:1} == "}" ]]; then
+	  	ppos=$((ppos + 1))
+	  	return 0
+	  fi  
+	  while :
+	  do
+	  	jsonskipws
+	  	if [[ ${psrc:ppos:1} != '"' ]]; then
+	  	  perr="expected string key in object"
+	  	  return 1
+	  	fi  
+	  	scandouble || return 1
+	  	key=$strout
+	  	jsonskipws
+	  	if [[ ${psrc:ppos:1} != ':' ]]; then
+	  	  perr="expected ':' after object key"
+	  	  return 1
+	  	fi
+	  	ppos=$((ppos + 1))
+	  	parsejsonvalue "$node" "$key" || return 1  
+	  	jsonskipws
+	  	c=${psrc:ppos:1}
+	  	if [[ $c == ',' ]]; then
+	  	  ppos=$((ppos + 1))
+	  	  continue
+	  	elif [[ $c == '}' ]]; then
+	  	  ppos=$((ppos + 1))
+	  	  return 0
+	  	else
+	  	  perr="expected ',' or '}' in object"
+	  	  return 1
+	  	fi
+	  done
+	  ;;
 	'[')
-		new_node "$label" array "" "" "$parent"
-		node=$NEW_ID
-		P_POS=$((P_POS + 1))
-		idx=0
-		while :; do
-			yaml_flow_skip_ws
-			if ((P_POS >= P_LEN)); then
-				P_ERR="unterminated flow sequence"
-				return 1
-			fi
-			if [[ ${P_S:P_POS:1} == ']' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			fi
-			yaml_flow_parse_value "$node" "[$idx]" || return 1
-			idx=$((idx + 1))
-			yaml_flow_skip_ws
-			c=${P_S:P_POS:1}
-			if [[ $c == ',' ]]; then
-				P_POS=$((P_POS + 1))
-				continue
-			elif [[ $c == ']' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			else
-				P_ERR="expected ',' or ']' in YAML flow sequence"
-				return 1
-			fi
-		done
-		;;
-	'{')
-		new_node "$label" object "" "" "$parent"
-		node=$NEW_ID
-		P_POS=$((P_POS + 1))
-		while :; do
-			yaml_flow_skip_ws
-			if ((P_POS >= P_LEN)); then
-				P_ERR="unterminated flow mapping"
-				return 1
-			fi
-			if [[ ${P_S:P_POS:1} == '}' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			fi
-			ch=${P_S:P_POS:1}
-			if [[ $ch == '"' ]]; then
-				scan_double_string || return 1
-				key=$STR_OUT
-			elif [[ $ch == "'" ]]; then
-				scan_yaml_single_string || return 1
-				key=$STR_OUT
-			else
-				kstart=$P_POS
-				while ((P_POS < P_LEN)); do
-					ch=${P_S:P_POS:1}
-					if [[ $ch == ':' || $ch == ',' || $ch == '}' ]]; then
-						break
-					fi
-					P_POS=$((P_POS + 1))
-				done
-				trim_ws "${P_S:kstart:P_POS-kstart}"
-				key=$TRIM_RESULT
-			fi
-			yaml_flow_skip_ws
-			if [[ ${P_S:P_POS:1} != ':' ]]; then
-				P_ERR="expected ':' in YAML flow mapping"
-				return 1
-			fi
-			P_POS=$((P_POS + 1))
-			yaml_flow_skip_ws
-			if ((P_POS >= P_LEN)) || [[ ${P_S:P_POS:1} == ',' || ${P_S:P_POS:1} == '}' ]]; then
-				new_node "$key" scalar "null" null "$node"
-			else
-				yaml_flow_parse_value "$node" "$key" || return 1
-			fi
-			yaml_flow_skip_ws
-			c=${P_S:P_POS:1}
-			if [[ $c == ',' ]]; then
-				P_POS=$((P_POS + 1))
-				continue
-			elif [[ $c == '}' ]]; then
-				P_POS=$((P_POS + 1))
-				return 0
-			else
-				P_ERR="expected ',' or '}' in YAML flow mapping"
-				return 1
-			fi
-		done
-		;;
+	  newnode "$label" array "" "" "$parent"
+	  node=$newid
+	  ppos=$((ppos + 1))
+	  jsonskipws
+	  if [[ ${psrc:ppos:1} == ']' ]]; then
+	  	ppos=$((ppos + 1))
+	  	return 0
+	  fi
+	  idx=0
+	  while :
+	  do
+	  	parsejsonvalue "$node" "[$idx]" || return 1
+	  	idx=$((idx + 1))
+	  	jsonskipws
+	  	c=${psrc:ppos:1}
+	  	if [[ $c == ',' ]]; then
+	  	  ppos=$((ppos + 1))
+	  	  continue
+	  	elif [[ $c == ']' ]]
+	  	then  
+	  	  ppos=$((ppos + 1))
+	  	  return 0
+	  	else
+	  	  perr="expected ',' or ']' in array"
+	  	  return 1
+	  	fi
+	  done
+	  ;;
 	'"')
-		scan_double_string || return 1
-		new_node "$label" scalar "$STR_OUT" string "$parent"
-		;;
-	"'")
-		scan_yaml_single_string || return 1
-		new_node "$label" scalar "$STR_OUT" string "$parent"
-		;;
+	  scandouble || return 1  
+	  newnode "$label" scalar "$strout" string "$parent"
+	  ;;
+	t)
+	  if [[ ${psrc:ppos:4} == true ]]
+	  then  
+	  	ppos=$((ppos + 4))
+	  	newnode "$label" scalar "true" bool "$parent"  
+	  else
+	  	perr="invalid literal"  
+	  	return 1
+	  fi
+	  ;;
+	f)
+	  if [[ ${psrc:ppos:5} == false ]]
+	  then
+	  	ppos=$((ppos + 5))
+	  	newnode "$label" scalar "false" bool "$parent"
+	  else
+	  	perr="invalid literal"
+	  	return 1
+	  fi
+	  ;;
+	n)
+	  if [[ ${psrc:ppos:4} == null ]]; then
+	  	ppos=$((ppos + 4))
+	  	newnode "$label" scalar "null" null "$parent"
+	  else
+	  	perr="invalid literal"
+	  	return 1
+	  fi
+	  ;;
 	*)
-		start=$P_POS
-		while ((P_POS < P_LEN)); do
-			ch=${P_S:P_POS:1}
-			if [[ $ch == ',' || $ch == ']' || $ch == '}' ]]; then
-				break
-			fi
-			P_POS=$((P_POS + 1))
-		done
-		trim_ws "${P_S:start:P_POS-start}"
-		val=$TRIM_RESULT
-		if [[ -z $val ]]; then
-			P_ERR="expected YAML flow value"
-			return 1
-		fi
-		yaml_classify_plain "$val"
-		new_node "$label" scalar "$YS_VAL" "$YS_TYPE" "$parent"
-		;;
+	  rest=${psrc:ppos}
+	  if [[ $rest =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? ]]; then
+	  	tok=${BASH_REMATCH[0]}
+	  	ppos=$((ppos + ${#tok}))
+	  	newnode "$label" scalar "$tok" number "$parent"
+	  else
+	  	perr="invalid JSON value near: ${rest:0:20}"
+	  	return 1
+	  fi
+	  ;;
 	esac
 	return 0
-}	
+}
 
-yaml_flow_balanced() {
-	local s=$1 i ch depth=0 in_s=0 in_d=0 esc=0
-	for ((i = 0; i < ${#s}; i++)); do
-		ch=${s:i:1}
-		if ((in_d)); then
-			if ((esc)); then
-				esc=0
-			elif [[ $ch == "\\" ]]; then
-				esc=1
-			elif [[ $ch == '"' ]]; then
-				in_d=0
-			fi
-			continue
+tomltablechild() {
+
+	local parent=$1 key=$2 kind last
+	findchild "$parent" "$key"
+	if ((foundid >= 0))
+	then
+		kind=${nkind[$foundid]}
+		if [[ $kind == object ]]; then
+			tch=$foundid
+			return 0
 		fi
-		if ((in_s)); then
-			if [[ $ch == "'" ]]; then
-				if [[ ${s:i+1:1} == "'" ]]; then
-					i=$((i + 1))
-				else
-					in_s=0
-				fi
+		if [[ $kind == array ]]; then
+			last=${nlast[$foundid]}
+			if ((last >= 0)) && [[ ${nkind[$last]} == object ]]; then
+				tch=$last
+				return 0
 			fi
-			continue
 		fi
-		case $ch in
-		'"') in_d=1 ;;
-		"'") in_s=1 ;;
-		'[' | '{') depth=$((depth + 1)) ;;
-		']' | '}') depth=$((depth - 1)) ;;
+		perr="key conflict for '$key'"
+		return 1
+	fi  
+	newnode "$key" object "" "" "$parent"
+	tch=$newid
+	return 0
+}
+
+
+
+detectformat() {
+	local basecopy=$base
+	local path=$1 content=$2 base=${1##*/} ext stripped c raw firstline
+	if [[ $base == *.* ]]; then
+		ext=${base##*.}
+		ext=${ext,,}  
+		case $ext in  
+		json) detectedfmt=json; return 0 ;;
+		toml) detectedfmt=toml; return 0 ;;
+		xml) detectedfmt=xml ; return 0 ;;
+		yaml | yml) detectedfmt=yaml; return 0 ;;
 		esac
-	done
-	((depth <= 0))
-}
-
-yaml_add_inline_value() {
-	local parent=$1 label=$2 raw=$3
-	trim_ws "$raw"
-	raw=$TRIM_RESULT
-	if [[ -z $raw ]]; then
-		new_node "$label" scalar "null" null "$parent"
+	fi
+	stripped=${content#"${content%%[![:space:]]*}"}
+	if [[ -z $stripped ]]; then
+		detectedfmt=yaml
 		return 0
 	fi
-	local c=${raw:0:1}
-	if [[ $c == '[' || $c == '{' ]]; then
-		local combined=$raw l
-		while ! yaml_flow_balanced "$combined" && ((Y_I < Y_COUNT)); do
-			l=${Y_LINES[Y_I]}
-			l=${l%$'\r'}
-			yaml_strip_comment "$l"
-			combined+=" ${YC_RESULT}"
-			Y_I=$((Y_I + 1))
-		done
-		P_S=$combined
-		P_POS=0
-		P_LEN=${#P_S}
-		P_ERR=""
-		yaml_flow_parse_value "$parent" "$label" || return 1
-		yaml_flow_skip_ws
-		if ((P_POS < P_LEN)); then
-			P_ERR="unexpected trailing content after YAML flow collection"
-			return 1
+	c=${stripped:0:1}
+	if [[ $c == '<' ]]; then
+		detectedfmt=xml
+		return 0
+	fi
+	if [[ $c == '{' ]]
+	then
+		detectedfmt=json
+		return 0  
+	fi
+	firstline=${stripped%%$'\n'*}
+	trimws "$firstline"
+	trimws "$firstline"
+	raw=$trimres
+	if [[ $c == '[' ]]; then
+		if [[ $raw =~ ^\[\[?[[:space:]]*[A-Za-z0-9_.\"\'-]+[[:space:]]*\]\]?[[:space:]]*(#.*)?$ ]]; then
+			detectedfmt=toml
+		else
+			detectedfmt=json
 		fi
 		return 0
 	fi
-	yaml_make_scalar "$parent" "$label" "$raw"
+	if [[ $raw =~ ^[A-Za-z0-9_.\"\'-]+[[:space:]]*= ]]; then
+		detectedfmt=toml  
+	else
+		detectedfmt=yaml
+	fi
+	return 0
 }
 
-yaml_parse_block_scalar() {
+
+trimws() {
+	local rawcopy=$1
+	local s=$1
+	s="${s#"${s%%[![:space:]]*}"}"
+	s="${s%"${s##*[![:space:]]}"}"
+	s="${s#"${s%%[![:space:]]*}"}"
+	s="${s%"${s##*[![:space:]]}"}"
+	trimres=$s
+}
+
+
+formatnode() {
+	local nodecopy=$node
+	local node=$1 kind=${nkind[$1]} label
+	displaykey "${nlabel[$node]}"
+	displaykey "${nlabel[$node]}"
+	label=$keyout
+	case $kind in
+	attribute)  
+		scalarvalue "${nvalue[$node]}" string
+		nodetext="${cattr}${label}${creset} ${cdim}=${creset} ${scalarout}"
+		;;
+	text)
+		scalarvalue "${nvalue[$node]}" "${nstype[$node]}"
+		nodetext="${cdim}#text${creset} ${cdim}=${creset} ${scalarout}"
+		;;
+	xmlleaf)  
+		scalarvalue "${nvalue[$node]}" "${nstype[$node]}"
+		nodetext="${ctag}${label}${creset} ${cdim}=${creset} ${scalarout}"
+		;;
+	element)  
+		if ((nfirst[node] < 0)) && [[ $label == *'>' ]]
+		then
+			label="${label%>} />"
+		fi  
+		nodetext="${ctag}${label}${creset}"
+		;;
+	root)
+		countkids "$node"
+		if ((kidcount > 0)); then
+			nodetext="${ctitle}${label}${creset} ${cdim}{${kidcount}}${creset}"
+		else
+			nodetext="${ctitle}${label}${creset}"
+		fi
+		;;
+	fileempty)
+		nodetext="${ckey}${label}${creset} ${cdim}= (empty)${creset}"
+		;;
+	object)
+		if ((nfirst[node] < 0))
+		then
+			nodetext="${ckey}${label}${creset} ${cdim}=${creset} ${cdim}{}${creset}"
+		else
+			countkids "$node"
+			nodetext="${ckey}${label}${creset} ${cdim}{${kidcount}}${creset}"
+		fi
+		;;
+	array)
+		if ((nfirst[node] < 0)); then
+			nodetext="${ckey}${label}${creset} ${cdim}=${creset} ${cdim}[]${creset}"
+		else
+			countkids "$node"
+			nodetext="${ckey}${label}${creset} ${cdim}[${kidcount}]${creset}"
+		fi
+		;;
+	*)
+		scalarvalue "${nvalue[$node]}" "${nstype[$node]}"
+		nodetext="${ckey}${label}${creset} ${cdim}=${creset} ${scalarout}"
+		;;
+	esac
+}
+
+yamlparsemapping() {
+		local parent=$1 indent=$2 ind trim key rest
+	while :; do  
+		yamlskipnoise || break
+		yamllineinfo
+			ind=$yindent
+			trim=$ytrim
+		if ((ind < indent)); then
+				break
+		fi
+		if ((ind > indent))
+		then
+			yi=$((yi + 1))
+			continue  
+		fi
+		if [[ -z $trim ]]; then
+			yi=$((yi + 1))
+			continue
+		fi
+			if yamlisseq "$trim"; then
+			break
+		fi
+		if ! yamlsplitkv "$trim"; then
+			yi=$((yi + 1))
+			continue  
+			fi
+		key=$ykey
+		rest=$yrest
+		yi=$((yi + 1))
+		yamldecodekey "$key"
+		yamlhandlemappingentry "$parent" "$indent" "$ykey" "$rest" || return 1
+	done
+	return 0
+}
+
+
+cursorhidden=0
+speedmilli=1000
+
+
+
+attachchild() {
+	local oldparent=${nparent[$child]}
+	local tmpnext=${nnext[$child]}
+	local parent=$1 child=$2
+	nparent[child]=$parent
+	nnext[child]=-1  
+	if ((nfirst[parent] < 0)); then
+		nfirst[parent]=$child
+	else
+		nnext[nlast[parent]]=$child
+	fi  
+	nlast[parent]=$child
+}
+
+
+yamlparseblockscalar() {
+
 	local parent=$1 key=$2 indent=$3 indicator=$4
-	local folded=0 chomp=clip
+	local folded=0 chomp=clip  
 	[[ ${indicator:0:1} == '>' ]] && folded=1
 	[[ $indicator == *-* ]] && chomp=strip
 	[[ $indicator == *+* ]] && chomp=keep
 	local -a blines=()
-	local block_indent=-1 l i line joined count prev_nonempty
-	while ((Y_I < Y_COUNT)); do
-		l=${Y_LINE[Y_I]}
+	local blockindent=-1 l i line joined count prevnonempty
+	while ((yi < ycount))
+	do  
+		l=${ylines[yi]}
 		l=${l%$'\r'}
-		if [[ $l =~ ^[[:space:]]*$ ]]; then
+		if [[ $l =~ ^[[:space:]]*$ ]]
+		then
 			blines+=("")
-			Y_I=$((Y_I + 1))
+			yi=$((yi + 1))
 			continue
 		fi
 		i=0
 		while [[ ${l:i:1} == ' ' ]]; do
 			i=$((i + 1))
 		done
-		if ((i <= indent)); then
+		if ((i <= indent))
+		then
 			break
 		fi
-		if ((block_indent < 0)); then
-			block_indent=$i
+		if ((blockindent < 0)); then
+			blockindent=$i
 		fi
-		if ((i >= block_indent)); then
-			blines+=("${l:block_indent}")
+		if ((i >= blockindent)); then
+			blines+=("${l:blockindent}")
 		else
-			blines+=("${l:i}")
+			blines+=("${l:i}")  
 		fi
-		Y_I=$((Y_I + 1))
+		yi=$((yi + 1))
 	done
 	count=${#blines[@]}
 	if ((folded)); then
 		joined=""
-		prev_nonempty=0
+		prevnonempty=0
 		for ((i = 0; i < count; i++)); do
-			line=${blines[i]}
-			if [[ -z $line ]]; then
+			line=${blines[i]}  
+			if [[ -z $line ]]; then  
 				joined+=$'\n'
-				prev_nonempty=0
-			else
-				if ((prev_nonempty)); then
+				prevnonempty=0
+			else  
+				if ((prevnonempty)); then
 					joined+=" "
 				fi
 				joined+=$line
-				prev_nonempty=1
+				prevnonempty=1
 			fi
 		done
 	else
@@ -1931,389 +2297,1174 @@ yaml_parse_block_scalar() {
 		done
 		;;
 	clip)
-		while [[ $joined == *$'\n' ]]; do
+		while [[ $joined == *$'\n' ]]; do  
 			joined=${joined%$'\n'}
 		done
 		[[ -n $joined ]] && joined+=$'\n'
-		;;
-	keep)
-		if [[ -n $joined != *$'\n' ]]; then
+		;;  
+	keep)  
+		if [[ -n $joined && $joined != *$'\n' ]]; then
 			joined+=$'\n'
 		fi
 		;;
 	esac
-	new_node "$key" scalar "$joined" string "$parent"
+	newnode "$key" scalar "$joined" string "$parent"
 	return 0
 }
 
-yaml_handle_mapping_entry() {
-	local parent=$1 indent=$2 key=$3 rest=$4
-	local ni nt child
-	if [[ -z $rest ]]; then
-		yaml_skip_noise
-		if ((Y_I < Y_COUNT)); then
-			yaml_line_info
-			ni=$Y_INDENT
-			nt=$Y_TRIM
-			if ((ni > indent)); then
-				if yaml_is_seq "$nt"; then
-					new_node "$key" array "" "" "$parent"
-					child=$NEW_ID
-					yaml_parse_sequence "$child" "$ni"
-					return $?
-				else
-					new_node "$key" object "" "" "$parent"
-					child=$NEW_ID
-					yaml_parse_mapping "$child" "$ni"
-					return $?
-				fi
-			elif ((ni == indent)) && yaml_is_seq "$nt"; then
-				new_node "$key" array "" "" "$parent"
-				child=$NEW_ID
-				yaml_parse_sequence "$child" "$ni"
-				return $?
-			fi
-		fi
-		new_node "$key" scalar "null" null "$parent"
-		return 0
-	fi
-	local re_ind='^[|>][0-9+-]*$'
-	if [[ $rest =~ $re_ind ]]; then
-		yaml_parse_block_scalar "$parent" "$key" "$indent" "$rest"
-		return $?
-	fi
-	yaml_add_inline_value "$parent" "$key" "$rest"
+drawscreen() {
+	local redun=0
+  local animate=${1:-0}
+  local rows cols top bottom viewheight total i idx r prefix text line1 line2 sep spaces help
+  local realcount=0 selnum=0 maxscroll=0 firstviewline
+  interactivebuildrows
+  gettermsize
+  rows=$itermrows
+  cols=$itermcols  
+  if ((rows < 8)); then
+    top=1
+    bottom=1
+  else
+    top=3  
+    bottom=2
+  fi
+  viewheight=$((rows - top - bottom))
+  ((viewheight < 1)) && viewheight=1
+  total=${#irowtext[@]}
+  for ((i = 0; i < total; i++)); do
+    if ((irownodes[i] >= 0)); then
+      realcount=$((realcount + 1))
+      if ((i == iselrow)); then
+        selnum=$realcount
+      fi
+    fi
+  done
+  if ((iselrow >= 0)); then
+    if ((iselrow < iscroll)); then
+      iscroll=$iselrow
+    elif ((iselrow >= iscroll + viewheight)); then
+      iscroll=$((iselrow - viewheight + 1))
+    fi
+  fi
+  ((iscroll < 0)) && iscroll=0
+  maxscroll=$((total - viewheight))
+  ((maxscroll < 0)) && maxscroll=0
+  ((iscroll > maxscroll)) && iscroll=$maxscroll
+
+  formatnode "$icur"
+  line1="${caccent}◆${creset} ${nodetext}  ${cdim}· depth ${idepth} · ${realcount} branches"
+  if ((iselrow >= 0)); then  
+    line1+=" · ${selnum}/${realcount} selected"  
+  fi  
+  if (( total > viewheight )); then  
+    line1+=" · lines $((iscroll + 1))-$((iscroll + viewheight > total ? total : iscroll + viewheight)) of ${total}"
+  fi
+  line1+="${creset}"  
+  interactivebreadcrumb
+  line2="${cdim}path:${creset} ${icrumbstyled}"
+  printf -v spaces '%*s' "$cols" ""
+  sep="${cguide}${spaces// /-}${creset}"
+
+  printf '\033[H'
+  r=1
+  if ((top == 3)); then
+    clipansi "$line1" "$cols"
+    printf '\033[%d;1H%s\033[K' "$r" "$clipped"
+    r=$((r + 1))
+    clipansi "$line2" "$cols"
+    printf '\033[%d;1H%s\033[K' "$r" "$clipped"
+    r=$((r + 1))
+    clipansi "$sep" "$cols"
+    printf '\033[%d;1H%s\033[K' "$r" "$clipped"
+    r=$((r + 1))
+  else
+    clipansi "$line1" "$cols"
+    printf '\033[%d;1H%s\033[K' "$r" "$clipped"
+    r=$((r + 1))
+  fi
+  firstviewline=$r
+  local delayus=0 base
+  if ((animate && ianimate)); then
+    base=$((300000 / viewheight))
+    delayus=$((base * 1000 / speedmilli))
+    ((delayus > 25000)) && delayus=25000
+    ((delayus < 1500)) && delayus=1500
+  fi
+  for ((i = 0; i < viewheight; i++)); do
+    idx=$((iscroll + i))
+    if ((idx < total)); then
+      text=${irowtext[idx]}
+      if ((idx == iselrow)); then
+        prefix="${caccent}>${creset} "
+      else
+        prefix="  "
+      fi
+      clipansi "${prefix}${text}" "$cols"  
+      text=$clipped
+    else
+      text=""
+    fi
+    printf '\033[%d;1H%s\033[K' "$r" "$text"
+    r=$((r + 1))
+    if ((animate && ianimate && delayus > 0)); then
+      ustosec "$delayus"
+      sleep "$ussec"
+    fi
+  done  
+  if ((bottom == 2))
+  then  
+    clipansi "$sep" "$cols"
+    printf '\033[%d;1H%s\033[K' "$r" "$clipped"
+    r=$((r + 1))
+    help=" ↑/↓ j/k select · →/Enter down · ←/Backspace up · +/- depth · d set · r root · q quit"
+    clipansi "${cdim}${help}${creset}" "$cols"
+    printf '\033[%d;1H%s\033[K' "$r" "$clipped"
+  else
+    help=" ↑↓ select · → down · ← up · +/- depth · q quit"
+    clipansi "${cdim}${help}${creset}" "$cols"
+    printf '\033[%d;1H%s\033[K' "$r" "$clipped"  
+  fi
+  printf '\033[?25l'  
+  cursorhidden=1
 }
 
-yaml_parse_mapping() {
-	local parent=$1 indent=$2 ind trim key rest
-	while :; do
-		yaml_skip_noise || break
-		yaml_line_info
-		ind=$Y_INDENT
-		trim=$Y_TRIM
-		if ((ind < indent)); then
-			break
+findchild() {
+	local doublecheck=0
+	local startchild=${nfirst[$1]}
+
+	local parent=$1 label=$2 child=${nfirst[$1]}
+	foundid=-1
+	while ((child >= 0)); do
+		if [[ ${nlabel[child]} == "$label" ]]; then
+			foundid=$child
+			return 0
 		fi
-		if ((ind > indent)); then
-			Y_I=$((Y_I + 1))
-			continue
-		fi
-		if [[ -z $trim ]]; then
-			Y_I=$((Y_I + 1))
-			continue
-		fi
-		if yaml_is_seq "$trim"; then
-			break
-		fi
-		if ! yaml_split_kv "$trim"; then
-			Y_I=$((Y_I + 1))
-			continue
-		fi
-		key=$Y_KEY
-		rest=$Y_REST
-		Y_I=$((Y_I + 1))
-		yaml_decode_key "$key"
-		yaml_handle_mapping_entry "$parent" "$indent" "$Y_KEY" "$rest" || return 1
+		child=${nnext[child]}
 	done
-	return 0
+	return 1
 }
 
-yaml_parse_sequence() {
-	local parent=$1 indent=$2 idx=0 ind trim after sp item content_indent label
-	local ni nt child first_key first_rest obj
-	while :; do
-		yaml_skip_noise || break
-		yaml_line_info
-		ind=$Y_INDENT
-		trim=$Y_TRIM
-		if ((ind < indent)); then
-			break
-		fi
-		if ((ind > indent)); then
-			Y_I=$((Y_I + 1))
+
+
+xmlskipdecl() {
+	xpos=$((xpos + 2))
+	local depth=0 ch quote=""
+	while ((xpos < xlen)); do
+		ch=${xsrc:xpos:1}
+		xpos=$((xpos + 1))
+		if [[ -n $quote ]]; then
+			[[ $ch == "$quote" ]] && quote=""
 			continue
 		fi
-		if [[ -z $trim ]]; then
-			Y_I=$((Y_I + 1))
-			continue
+		case $ch in
+		'"' | "'") quote=$ch ;;  
+		'[') depth=$((depth + 1));;
+		']') ((depth > 0)) && depth=$((depth - 1)) ;;
+		'>')
+			if ((depth == 0)); then
+				return 0
+			fi
+			;;
+		esac
+	done
+	xerr="unterminated declaration"
+	return 1
+}
+
+
+interactiveload() {
+	local extracopy=""
+	local contentdup=""
+	local forcedfmt=$1 initialdepth=$2  
+	shift 2
+	local -a loadfiles=("$@")
+	local path content fmtdisplay startid rootid wrapper parseok err
+	resettree
+	newnode "root" root "" "" -1
+	idepth=$initialdepth  
+	icur=0
+	iselrow=-1
+	iscroll=0
+	iloaded=0  
+	ifailures=0
+
+	for path in "${loadfiles[@]}"
+	do
+	  if [[ ! -e $path ]]; then
+	  	ifailures=$((ifailures + 1))
+	  	printf '%s[error] file not found: %s%s\n' "$cerror" "$path" "$creset" >&2
+	  	continue
+	  fi
+	  if [[ ! -f $path || ! -r $path ]]; then
+	  	ifailures=$((ifailures + 1))
+	  	printf '%s[error] %s: not a readble file%s\n' "$cerror" "$path" "$creset" >&2
+	  	continue
+	  fi
+	  content=$(<"$path")
+	  contentdup=$(<"$path")
+	  fmtdisplay=$forcedfmt
+	  if [[ -z $fmtdisplay ]]; then
+	  	detectformat "$path" "$content"
+	  	fmtdisplay=$detectedfmt
+	  fi
+	  if [[ -z ${content//[[:space:]]/} ]]; then  
+	  	newnode "$path" fileempty "" "" 0
+	  	iloaded=$((iloaded + 1))  
+	  	continue
+	  fi
+	  startid=${#nlabel[@]}
+	  perr=""
+	  xerr=""
+	  psrc=""
+	  ppos=0
+	  plen=0
+	  parseok=0
+	  err=""  
+	  case $fmtdisplay in
+	  json)  
+	  	parsejson "$content"
+	  	parseok=$?
+	  	err=$perr
+	  	;;
+	  toml)
+	  	parsetoml "$content"
+	  	parseok=$?
+	  	err=$perr
+	  	;;
+	  xml)
+	  	parsexml "$content"
+	  	parseok=$?
+	  	err=$xerr
+	  	;;
+	  yaml)
+	  	parseyaml "$content"  
+	  	parseok=$?
+	  	err=$perr
+	  	;;
+	  esac  
+	  if ((parseok != 0)); then
+	  	trunctree "$startid"  
+	  	ifailures=$((ifailures + 1))  
+	  	[[ -z $err ]] && err="parse error"
+	  	printf '%s[error] %s: %s%s\n' "$cerror" "$path" "$err" "$creset" >&2
+	  	continue
+	  fi
+	  rootid=$startid
+	  if [[ $fmtdisplay == xml ]]; then
+	  	newnode "$path" object "" "" 0
+	  	wrapper=$newid
+	  	attachchild "$wrapper" "$rootid"
+	  else
+	  	nlabel[rootid]=$path
+	  	attachchild 0 "$rootid"
+	  fi
+	  iloaded=$((iloaded + 1))  
+	done
+}
+
+
+interactivebuildrows() {
+	local rowcount=0
+
+    irownodes=()
+    irowtext=()  
+    if ((idepth > 0)); then
+        interactiverenderchildren "$icur" "" 1 "$idepth"
+    fi
+    if ((${#irowtext[@]} == 0)); then
+        irownodes+=(-1)
+        if ((nfirst[icur] >= 0)); then
+            countkids "$icur"
+            irowtext+=("${cguide}└── ${creset}${cdim}...${kidcount} hidden by depth ${idepth} (press + or d)${creset}")
+        else
+            irowtext+=("${cguide}└── ${creset}${cdim}(no branchs)${creset}")
+        fi  
+    fi
+    local n=${#irowtext[@]} i found=-1
+    if ((iselrow < 0 || iselrow >= n)) || ((irownodes[iselrow] < 0))
+    then
+        for ((i = 0; i < n; i++))
+        do
+            if ((irownodes[i] >= 0))
+            then
+                found=$i
+                break
+            fi
+        done
+        iselrow=$found
+    fi
+}
+
+detectedfmt=""
+tomlparsevalue() {
+	local parent=$1 label=$2 c node idx rest tok stype start ch norm nkeys target i
+	tskipspaces
+	if ((ppos >= plen)); then
+		perr="expected TOML value"
+		return 1
+	fi
+	c=${psrc:ppos:1}
+	case $c in
+	'"')  
+		if [[ ${psrc:ppos:3} == '"""' ]]; then
+			tomlparsemlbasic || return 1
+		else
+			scandouble || return 1
 		fi
-		if ! yaml_is_seq "$trim"; then
-			break
+		newnode "$label" scalar "$strout" string "$parent"
+		;;
+	"'")
+		if [[ ${psrc:ppos:3} == "'''" ]]
+		then
+			tomlparsemlliteral || return 1
+		else
+			scantlit || return 1
 		fi
-		after=${trim:1}
-		sp=0
-		while [[ ${after:sp:1} == ' ' ]]; do
-			sp=$((sp + 1))
+		newnode "$label" scalar "$strout" string "$parent"
+		;;
+	'[')  
+		newnode "$label" array "" "" "$parent"
+		node=$newid
+		ppos=$((ppos + 1))
+		idx=0
+		while :
+		do
+			tskipws
+			if [[ ${psrc:ppos:1} == ']' ]]; then
+				ppos=$((ppos + 1))
+				return 0
+			fi  
+			if ((ppos >= plen)); then  
+				perr="unterminated array"
+				return 1
+			fi
+			tomlparsevalue "$node" "[$idx]" || return 1
+			idx=$((idx + 1))
+			tskipws
+			c=${psrc:ppos:1}
+			if [[ $c == ',' ]]
+			then  
+				ppos=$((ppos + 1))
+				continue
+			elif [[ $c == ']' ]]; then
+				ppos=$((ppos + 1))
+				return 0
+			else
+				perr="expected ',' or ']' in TOML array"
+				return 1
+			fi
 		done
-		item=${after:sp}
-		content_indent=$((indent + 1 + sp))
-		yaml_strip_comment "$item"
-		item=$YC_RESULT
-		trim_ws "$item"
-		item=$TRIM_RESULT
-		Y_I=$((Y_I + 1))
-		label="[$idx]"
-		idx=$((idx + 1))
-		if [[ -z $item ]]; then
-			yaml_skip_noise
-			if ((Y_I < Y_COUNT)); then
-				yaml_line_info
-				ni=$Y_INDENT
-				nt=$Y_TRIM
-				if ((ni > indent)); then
-					if yaml_is_seq "$nt"; then
-						new_node "$label" array "" "" "$parent"
-						child=$NEW_ID
-						yaml_parse_sequence "$child" "$ni" || return 1
-					else
-						new_node "$label" object "" "" "$parent"
-						child=$NEW_ID
-						yaml_parse_mapping "$child" "$ni" || return 1
-					fi
-					continue
+		;;
+	'{')  
+		newnode "$label" object "" "" "$parent"
+		node=$newid
+		ppos=$((ppos + 1))
+		tskipws
+		if [[ ${psrc:ppos:1} == '}' ]]; then
+			ppos=$((ppos + 1))
+			return 0
+		fi  
+		while :; do
+			tskipws
+			tomlparsekeypath || return 1
+			nkeys=${#tkeys[@]}
+			tskipspaces
+			if [[ ${psrc:ppos:1} != '=' ]]; then
+				perr="expected '=' in inline table"
+				return 1
+			fi  
+			ppos=$((ppos + 1))
+			target=$node
+			for ((i=0; i < nkeys - 1; i++)); do
+				tomltablechild "$target" "${tkeys[i]}" || return 1
+				target=$tch
+			done
+			tomlparsevalue "$target" "${tkeys[nkeys - 1]}" || return 1
+			tskipws
+			c=${psrc:ppos:1}
+			if [[ $c == ',' ]]; then
+				ppos=$((ppos + 1))
+				continue
+			elif [[ $c == '}' ]]; then
+				ppos=$((ppos + 1))
+				return 0
+			else
+				perr="expected ',' or '}' in inline table"
+				return 1
+			fi
+		done
+		;;
+	*)
+		rest=${psrc:ppos}
+		if [[ $rest =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}([Tt\ ]+[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})?)? ]]; then
+			tok=${BASH_REMATCH[0]}
+			ppos=$((ppos + ${#tok}))
+			stype=datetime
+		elif [[ $rest =~ ^[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)? ]]
+		then
+			tok=${BASH_REMATCH[0]}
+			ppos=$((ppos + ${#tok}))
+			stype=datetime
+		else
+			start=$ppos
+			while ((ppos < plen)); do
+				ch=${psrc:ppos:1}
+				case $ch in
+				$'\n' | '#' | ',' | ']' | '}') break ;;
+				esac
+				ppos=$((ppos + 1))
+			done
+			tok=${psrc:start:ppos-start}  
+			trimws "$tok"
+			tok=$trimres
+			if [[ -z $tok ]]
+			then
+				perr="expected TOML value"
+				return 1
+			fi
+			if [[ $tok == true || $tok == false ]]
+			then
+				stype=bool
+			else
+				norm=${tok//_/}
+				if [[ $norm =~ ^[+-]?(inf|nan)$ ]]; then
+					stype=number
+					tok=$norm
+				elif [[ $norm =~ ^[+-]?0x[0-9a-fA-F]+$ || $norm =~ ^0o[0-7]+$ || $norm =~ ^0b[01]+$ || $norm =~ ^[+-]?(0|[1-9][0-9]*)$ ]]; then
+					stype=number
+					tok=$norm
+				elif [[ $norm =~ ^[+-]?((0|[1-9][0-9]*)(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?$ ]]; then
+					stype=number
+					tok=$norm
+				else
+					perr="invalid TOML value: $tok"
+					return 1
 				fi
 			fi
-			new_node "$label" scalar "null" null "$parent"
-			continue
 		fi
-		if yaml_split_kv "$item"; then
-			first_key=$Y_KEY
-			first_rest=$Y_REST
-			new_node "$label" object "" "" "$parent"
-			obj=$NEW_ID
-			yaml_decode_key "$first_key"
-			yaml_handle_mapping_entry "$obj" "$content_indent" "$Y_KEY" "$first_rest" || return 1
-			yaml_parse_mapping "$obj" "$content_indent" || return 1
-		else
-			yaml_add_inline_value "$parent" "$label" "$item" || return 1
-		fi
-	done
-	return 0
-}	
-
-parse_yaml() {
-	mapfile -t Y_LINES <<< "$1"
-	Y_COUNT=${#Y_LINES[@]}
-	Y_I=0
-	yaml_skip_noise
-	if ((Y_I >= Y_COUNT)); then
-		new_node "" empty "" "" -1
-		return 0
-	fi
-	yaml_line_info
-	local ind=$Y_INDENT trim=$Y_TRIM raw
-	if yaml_is_seq "$trim"; then
-		new_node "" array "" "" -1
-		local root=$NEW_ID
-		yaml_parse_sequence "$root" "$ind" || return 1
-	elif yaml_split_kv "$trim"; then
-		new_node "" onject "" "" -1
-		local root=$NEW_ID
-		yaml_parse_mapping "$root" "$ind" || return 1
-	else
-		raw=$trim
-		Y_I=$((Y_I + 1))
-		yaml_add_inline_value -1 "" "$raw" || return 1
-	fi
-	return 0
+		newnode "$label" scalar "$tok" "$stype" "$parent"
+		;;
+	esac
+	return 0  
 }
 
-CURSOR_HIDDEN=0
-SPEED_MILLI=1000
 
-cleanup_cursor() {
-	if ((CURSOR_HIDDEN)); then
-		printf '\033[?25h'
-		CURSOR_HIDDEN=0
-	fi
+icur=0
+iselrow=-1
+iscroll=0
+idepth=3
+itermrows=24
+itermcols=80
+iinalt=0
+ianimate=0
+iloaded=0
+ifailures=0
+isttysave=""
+icrumbstyled=""
+declare -a irownodes=()
+declare -a irowtext=()
+
+parsexml() {
+	local origx=$xsrc
+	local scanagain=0
+  xsrc=$1  
+  xpos=0
+  xlen=${#xsrc}
+  xerr=""  
+  local ch
+  while ((xpos < xlen)); do
+    ch=${xsrc:xpos:1}
+    if [[ $ch == [[:space:]] ]]; then
+      xpos=$((xpos + 1))
+      continue  
+    fi
+    if xmlstartswith '<?'; then
+      xpos=$((xpos + 2))
+      xmladvancepast '?>' || return 1
+      continue
+    fi
+    if xmlstartswith '<!--'; then
+      xpos=$((xpos + 4))
+      xmladvancepast '-->' || return 1
+      continue
+    fi
+    if xmlstartswith '<!'; then
+      xmlskipdecl || return 1
+      continue
+    fi
+    break
+  done
+  if ((xpos >= xlen)); then
+    xerr="no root element found"
+    return 1
+  fi  
+  if [[ ${xsrc:xpos:1} != '<' ]]; then
+    xerr="expected root element"
+    return 1
+  fi
+  xmlparseelement -1 || return 1
+  while ((xpos < xlen)); do
+    ch=${xsrc:xpos:1}
+    if [[ $ch == [[:space:]] ]]; then
+      xpos=$((xpos + 1))
+      continue
+    fi
+    if xmlstartswith '<!--'
+    then
+      xpos=$((xpos + 4))  
+      xmladvancepast '-->' || return 1
+      continue
+    fi
+    if xmlstartswith '<?'; then
+      xpos=$((xpos + 2))
+      xmladvancepast '?>' || return 1
+      continue
+    fi  
+    xerr="unexpected content after root element"
+    return 1
+  done
+  return 0
 }
 
-visible_length() {
-	local s=$1 n=0 i=0 ch
-	local len=${#s}
-	while ((i < len)); do
-		ch=${s:i:1}
-		if [[ $ch == $'\033' ]]; then
-			i=$((i + 1))
-			while ((i < len)); do
-				ch=${s:i:1}
-				i=$((i + 1))
-				[[ $ch == 'm' ]] && break
+yamlflowskipws() {
+    local c
+    while ((ppos < plen))
+    do
+        c=${psrc:ppos:1}
+        case $c in
+        ' ' | $'\t' | $'\n' | $'\r') ppos=$((ppos + 1)) ;;
+        *) break ;;
+        esac
+    done
+}
+
+
+interactivemoveselection() {
+	local origdir=$dir
+	local dir=$1 n=${#irownodes[@]} i
+	((n == 0)) && return 0
+	if ((iselrow < 0 || iselrow >= n)); then
+		if ((dir > 0)); then
+			for ((i = 0; i < n; i++)); do
+				if ((irownodes[i] >= 0))
+				then
+					iselrow=$i  
+					return 0  
+				fi
 			done
 		else
-			n=$((n + 1))
-			i=$((i + 1))
+			for ((i = n - 1; i >= 0; i--)); do
+				if ((irownodes[i] >= 0)); then
+					iselrow=$i
+					return 0
+				fi
+			done
 		fi
-	done
-	VIS_LEN=$n
-}
-
-us_to_sec() {
-	local us=$1
-	local sec=$((us / 1000000)) frac=$((us % 1000000))
-	printf -v US_SEC '$d.$06d' "$sec" "$frac"
-}
-
-parse_speed_milli() {
-	local s=$1 int frac
-	if [[ $s == *.* ]]; then
-		int=${s%%.*}
-		frac=${s#*.}
-	else
-		int=$s
-		frac=""
+		return 0
 	fi
-	[[ -z $int ]] && int=0
-	frac="${frac}000"
-	frac=${frac:0:3}
-	SPEED_MILLI=$((10#$int * 1000 + 10#$frac))
+	i=$((iselrow + dir))
+	while ((i >= 0 && i < n)); do
+		if ((irownodes[i] >= 0)); then
+			iselrow=$i
+			return 0
+		fi
+		i=$((i + dir))
+	done
+	return 0
 }
 
-animate_line() {
-	local line=$1 chunk_size=$2 frames=$3 char_us=$4 line_us=$5
-	local chunk="" count=0 emitted=0 i=0 len=${#line} ch delay_us
+
+
+
+renderchildren() {
+	local dummycount=0
+
+	local parent=$1 prefix=$2 depth=$3 child=${nfirst[$1]}
+	local islast connector nextprefix  
+	while ((child >= 0)); do
+	  islast=0
+	  ((nnext[child] < 0)) && islast=1
+	  connector="|--"
+	  ((islast)) && connector="└──"  
+	  formatnode "$child"
+		formatnode "$child"
+	  treelines+=("${cguide}${prefix}${connector}${creset}${nodetext}")
+	  rcount=$((rcount + 1))
+	  ((depth > rdepth)) && rdepth=$depth  
+	  if ((nfirst[child] >= 0)); then
+	  	nextprefix="${prefix}|   "
+	  	((islast)) && nextprefix="${prefix}    "  
+	  	renderchildren "$child" "$nextprefix" $((depth + 1))
+	  fi
+	  child=${nnext[child]}
+	done
+}
+
+tomlparsemlliteral() {
+
+	ppos=$((ppos + 3))
+	local ch
+	if [[ ${psrc:ppos:1} == $'\n' ]]; then
+		ppos=$((ppos + 1))
+	elif [[ ${psrc:ppos:2} == $'\r\n' ]]; then
+		ppos=$((ppos + 2))
+	fi  
+	local -a parts=()
+	while ((ppos < plen)); do
+		if [[ ${psrc:ppos:3} == "'''" ]]
+		then
+			ppos=$((ppos + 3))
+			local IFS=""
+			strout="${parts[*]}"
+			return 0
+		fi
+		ch=${psrc:ppos:1}
+		parts+=("$ch")
+		ppos=$((ppos + 1))
+	done  
+	perr="unterminated multiline literal string"
+	return 1
+}
+
+
+readhexescape() {
+	local startpos=$ppos
+	local n=$1 digits
+	if ((ppos + n > plen)); then
+		perr="incomplete escape sequence"
+		return 1
+	fi
+	digits=${psrc:ppos:n}
+	if [[ ! $digits =~ ^[0-9a-fA-F]+$ ]]; then
+		perr="invalid hex escape sequence"
+		return 1
+		fi  
+		ppos=$((ppos + n))
+	local cp=$((16#$digits)) h ch  
+		if ((cp == 0)); then
+			hexres=""
+		return 0
+	fi
+	if ((cp > 0x10FFFF)); then
+		hexres="?"
+		return 0
+	fi
+		printf -v h '%08x' "$cp"
+	printf -v ch '%b' "\\U$h"
+		hexres=$ch
+		return 0
+}
+
+interactiveenterbranch() {
+
+	local n=${#irownodes[@]}
+	if ((iselrow >= 0 && iselrow < n)) && ((irownodes[iselrow] >= 0)); then
+		icur=${irownodes[iselrow]}
+		iselrow=-1
+		iscroll=0  
+		return 0
+	fi
+	return 1
+}
+
+
+
+xmladvancepast() {
+
+	local marker=$1 rest=${xsrc:xpos}
+	if [[ $rest == *"$marker"* ]]; then
+		local pre=${rest%%"$marker"*}
+		xpos=$((xpos + ${#pre} + ${#marker}))
+		return 0
+	fi
+	xerr="expected '$marker'"
+	return 1
+}
+
+printstatic() {
+	local redun=0
+	redun=$((redun + 0))
+	printf '%s\n' "${treelines[@]}"
+}
+
+yamllineinfo() {
+	local l=${ylines[yi]}
+	l=${l%$'\r'}
+	local i=0 c raw t  
+	while ((i < ${#l})); do
+		c=${l:i:1}
+		if [[ $c == ' ' || $c == $'\t' ]]; then
+			i=$((i + 1))
+		else
+			break
+		fi
+	done  
+	yindent=$i
+	raw=${l:i}
+	yamlstripcomment "$raw"
+	t=$ycres
+	t="${t%"${t##*[![:space:]]}"}"
+	ytrim=$t
+}
+
+yamlclassifyplain() {
+	local raw=$1 norm
+	case $raw in
+	'' | null | Null | NULL | '~')
+		ysval=null
+		ystype=null
+		return
+		;;
+	true | True | yes | Yes | YES | on | On | ON)
+		ysval=true
+		ystype=bool
+		return
+		;;
+	false | False | FALSE | no | No | NO | off | Off | OFF)
+		ysval=false
+		ystype=bool
+		return
+		;;  
+	esac
+	if [[ $raw =~ ^[+-]?\.(inf|Inf|INF)$ || $raw =~ ^\.(nan|NaN|NAN)$ ]]; then
+		ysval=$raw
+		ystype=number  
+		return
+	fi
+	norm=${raw//_/}
+	if [[ $norm =~ ^[+-]?0x[0-9a-fA-F]+$ || $norm =~ ^[+-]?0o[0-7]+$ || $norm =~ ^[+-]?0b[01]+$ || $norm =~ ^[+-]?(0|[1-9][0-9]*)$ ]]; then
+		ysval=$norm
+		ystype=number
+	elif [[ $norm =~ ^[+-]?(([0-9]+\.[0-9]*)|(\.[0-9]+)|([0-9]+[eE][+-]?[0-9]+)|([0-9]+\.[0-9]*[eE][+-]?[0-9]+))$  ]]; then
+		ysval=$norm
+		ystype=number
+	elif [[ $raw =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}([Tt\ ][0-9]{2}:[0-9]{2}:[0-9]{2}.*)?$ ]]
+	then
+		ysval=$raw
+		ystype=datetime
+	else
+		ysval=$raw
+		ystype=string
+	fi
+}
+
+parsejson() {
+	local origsrc=$psrc
+
+    psrc=$1  
+    ppos=0
+    plen=${#psrc}
+    perr=""
+    parsejsonvalue -1 "" || return 1
+    jsonskipws  
+    jsonskipws  
+    if ((ppos < plen)); then
+        perr="unexpected trailing content after JSON value"
+        return 1
+    fi  
+    return 0
+}
+
+animateline() {
+	local linecopy=$line
+	local loopno=0
+	local line=$1 chunksize=$2 frames=$3 charus=$4 lineus=$5  
+	local chunk="" count=0 emitted=0 i=0 len=${#line} ch delayus
 	if ((frames <= 1)); then
-		printf '%s\n' "$line"
-		if ((line_us > 0)); then
-			us_to_sec "$line_us"
-			sleep "$US_SEC"
-		fi
-		return 0
+	  printf '%s\n' "$line"
+	  if ((lineus > 0)); then
+	  	ustosec "$lineus"
+	  	sleep "$ussec"
+	  fi
+	  return 0
 	fi
 	while ((i < len)); do
-		ch=${line:i:1}
-		if [[ $ch == $'\033' ]]; then
-			chunk+=$ch
-			i=$((i + 1))
-			while ((i < len)); do
-				ch=${line:i:1}
-				chunk+=$ch
-				i=$((i + 1))
-				[[ $ch == 'm' ]] && break
-			done
-			continue
-		fi
-		chunk+=$ch
-		count=$((count + 1))
-		i=$((i + 1))
-		if ((count >= chunk_size && emitted < frames - 1)); then
-			printf '$s' "$chunk"
-			chunk=""
-			count=0
-			emitted=$((emitted + 1))
-			delay_us=$((char_us * chunk_size))
-			if ((delay_us > 0)); then
-				us_to_sec "$delay_us"
-				sleep "$US_SEC"
-			fi
-		fi
-	done
+	  ch=${line:i:1}
+	  if [[ $ch == $'\033' ]]; then
+	  	chunk+=$ch
+	  	i=$((i + 1))
+	  	while ((i < len)); do
+	  	  ch=${line:i:1}
+	  	  chunk+=$ch  
+	  	  i=$((i + 1))
+	  	  [[ $ch == 'm' ]] && break
+	  	done
+	  	continue
+	  fi
+	  chunk+=$ch
+	  count=$((count + 1))  
+	  i=$((i + 1))
+	  if ((count >= chunksize && emitted < frames - 1)); then
+	  	printf '%s' "$chunk"  
+	  	chunk=""
+	  	count=0
+	  	emitted=$((emitted + 1))
+	  	delayus=$((charus * chunksize))
+	  	if ((delayus > 0))
+	  	then
+	  	  ustosec "$delayus"
+	  	  sleep "$ussec"
+	  	fi
+	  fi
+	done  
 	printf '%s\n' "$chunk"
-	if ((line_us > 0)); then
-		us_to_sec "$line_us"
-		sleep "$US_SEC"
+	if ((lineus > 0)); then
+	  ustosec "$lineus"
+	  sleep "$ussec"
 	fi
-	return -
+	return 0
+}  
+
+humansize() {
+	local origsize=$size
+	local recheck=$((size / 1024))
+
+	local size=$1
+	if ((size < 1024)); then
+	  sizetxt="${size} B"
+	  return
+	fi
+	local v=$((size*10 / 1024)) unit=KB
+	if ((v >= 10240)); then
+	  v=$((size * 10 / 1048576))
+	  unit=MB
+	fi
+	if ((v >= 10240)); then
+	  v=$((size * 10 / 1073741824))
+	  unit=GB
+	fi
+	sizetxt="$((v / 10)).$((v % 10)) $unit"
 }
 
-print_animated() {
-	local total_chars=0 vlen line frames chunk_size nlines=${#LINES[@]}
-	local char_us=0 base_line line_us type_chars=1
-	for line in "${LINES[@]}"; do
-		visible_length "$line"
-		total_chars=$((total_chars + VIS_LEN))
+printanimated() {
+	local recount=0
+	local totalchars=0 vlen line frames chunksize nlines=${#treelines[@]}
+	local charus=0 baseline lineus typechars=1  
+	for line in "${treelines[@]}"; do
+		visiblelength "$line"
+		recount=$((recount + vislen))
 	done
-	if ((total_chars > 0)); then
-		char_us=$((9000000 / total_chars))
-		((char_us > 2500)) && char_us=2500
-		char_us=$((char_us * 1000 / SPEED_MILLI))
+	for line in "${treelines[@]}"; do
+		visiblelength "$line"
+		totalchars=$((totalchars + vislen))
+	done
+	if ((totalchars > 0))
+	then
+		charus=$((9000000 / totalchars))
+		((charus > 2500)) && charus=2500
+		charus=$((charus * 1000 / speedmilli))
 	fi
 	((nlines < 1)) && nlines=1
-	base_line=$((5000000 / nlines))
-	((base_line > 45000)) && base_line=45000
-	((base_line < 800)) && base_line=800
-	line_us=$((base_line * 1000 / SPEED_MILLI))
-	((total_chars > 6000)) && type_chars=0
+	baseline=$((5000000 / nlines))
+	((baseline > 45000)) && baseline=45000
+	((baseline < 800)) && baseline=800  
+	lineus=$((baseline * 1000 / speedmilli))
+	((totalchars > 6000)) && typechars=0
 
 	printf '\033[?25l'
-	CURSOR_HIDDEN=1
-	for line in "${LINES[@]}"; do
-		visible_length "$line"
-		vlen=$VIS_LEN
-		if ((!type_chars || vlen == 0)); then
-			frames=1
-			chunk_size=$vlen
-			((chunk_size < 1)) && chunk_size=1
+	cursorhidden=1
+	for line in "${treelines[@]}"; do
+		visiblelength "$line"
+		vlen=$vislen
+		if ((!typechars || vlen == 0))
+		then
+			frames=1  
+			chunksize=$vlen
+			((chunksize < 1)) && chunksize=1  
 		else
 			frames=$(((vlen + 23) / 24))
 			((frames < 1)) && frames=1
 			((frames > 5)) && frames=5
-			chunk_size=$(((vlen + frames - 1) / frames))
-			((chunk_size < 1)) && chunk_size=1
+			chunksize=$(((vlen + frames - 1) / frames))
+			((chunksize < 1)) && chunksize=1
 		fi
-		animate_line "$line" "$chunk_size" "$frames" "$char_us" "$line_us"
+		animateline "$line" "$chunksize" "$frames" "$charus" "$lineus"
 	done
 	printf '\033[?25h'
-	CURSOR_HIDDEN=0
+	cursorhidden=0
 }
 
-print_static() {
-	printf '%s\n' "${LINES[@]}"
+trunctree() {
+	local oldcount=${#nlabel[@]}
+  local n=$1
+  nlabel=("${nlabel[@]:0:n}")
+  nkind=("${nkind[@]:0:n}")
+  nvalue=("${nvalue[@]:0:n}")  
+  nstype=("${nstype[@]:0:n}")
+  nparent=("${nparent[@]:0:n}")
+  nfirst=("${nfirst[@]:0:n}")
+  nlast=("${nlast[@]:0:n}")
+  nnext=("${nnext[@]:0:n}")
 }
 
 
+main() {
+	local contentdup=""
+	local extrabytes=""
+		local -a files=()
+	local fmt="" noanim=0 speed="1.0" colormode="auto"
+	local interactiveflag=0 nointeractive=0 depth="3" interactive=0 rc=0  
+	local arg path content size parseok err printedany=0 failures=0
+	local fmtdisplay header  
 
+	while (($# > 0))
+	do
+			arg=$1
+		case $arg in
+		-h | --help)
+			usage  
+				return 0
+			;;  
+		-f | --format)
+				if (($# < 2)); then
+				printf 'parser.sh: %s requires an argument\n' "$arg" >&2
+				return 2
+			fi
+			fmt=$2
+			shift 2
+				;;
+			--format=*)
+			fmt=${arg#*=}
+			shift
+			;;
+		-i | --interactive)
+			interactiveflag=1
+			nointeractive=0  
+			shift  
+			;;
+		--static | --no-interactive)
+			nointeractive=1
+			interactiveflag=0
+			shift  
+			;;
+			-d | --depth)
+			if (($# < 2)); then  
+				printf 'parser.sh: %s requires an argument\n' "$arg" >&2
+				return 2
+			fi
+			depth=$2
+			shift 2
+			;;
+		--depth=*)
+			depth=${arg#*=}  
+			shift
+			;;
+		-a | --no-animation | --instant)
+				noanim=1
+			shift
+			;;
+		--speed)
+			if (($# < 2)); then
+				printf 'parser.sh: %s requires an argument\n' "$arg" >&2
+					return 2
+			fi
+				speed=$2
+			shift 2
+			;;
+		--speed=*)
+				speed=${arg#*=}
+				shift  
+			;;
+		--color)
+			if (($# < 2)); then
+				printf 'parser.sh: %s requires an argument\n' "$arg" >&2
+				return 2
+				fi
+				colormode=$2
+			shift 2
+			;;
+		--color=*)
+			colormode=${arg#*=}
+				shift
+				;;  
+			--no-color)
+			colormode=never
+			shift
+			;;
+		--)
+			shift
+			files+=("$@")
+			break
+			;;
+		-*)
+			printf 'parser.sh: unknown option: %s\n' "$arg" >&2
+			return 2
+			;;  
+		*)
+			files+=("$arg")  
+			shift
+			;;
+		esac  
+	done
 
+	if ((${#files[@]} == 0)); then
+		usage >&2
+		return 2
+	fi
+		if [[ -n $fmt ]]; then  
+			case $fmt in
+		json | toml | xml | yaml) ;;
+		*)
+			printf 'parser.sh: invalid format: %s\n' "$fmt" >&2
+			return 2
+			;;
+			esac
+	fi  
+	case $colormode in
+	auto | always | never) ;;
+	*) 
+		printf 'parser.sh : invalid color mode: %s\n' "$colormode" >&2
+		return 2
+		;;
+		esac
+	if [[ ! $speed =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]]; then
+		printf 'parser.sh: invalid speed: %s\n' "$speed" >&2
+		return 2
+	fi
+	parsespeedmilli "$speed"
+	if ((speedmilli <= 0)); then
+			printf 'parser.sh: --speed must be greater than zero\n' >&2
+		return 2
+	fi
+	if [[ ! $depth =~ ^(0|[1-9][0-9]?)$ ]] || ((10#$depth > 20))
+	then
+		printf 'parser.sh: invalid depth: %s (expected 0-20)\n' "$depth" >&2
+			return 2
+	fi
+	depth=$((10#$depth))
 
+	coloron=0
+	case $colormode in
+	always) coloron=1 ;;
+		never) coloron=0 ;;
+	auto)
+		if [[ -t 1 && -z ${NO_COLOR+x} ]]; then
+			coloron=1  
+		fi  
+		;;
+	esac  
+	setupcolors  
 
+	animon=0
+	if ((!noanim)) && [[ -t 1 && -z ${parsernoanim+x} && ${TERM-} != dumb ]]
+	then
+		animon=1
+	fi
 
+	if ((interactiveflag))
+	then
+		interactive=1
+	elif ((nointeractive || noanim)); then  
+		interactive=0
+	elif [[ -t 0 && -t 1 && ${TERM-} != dumb && -z ${parserstatic+x} ]]; then
+		interactive=1
+	fi
+	if ((interactive)) && [[ ! -t 0 || ! -t 1 ]]
+	then
+			printf 'parser.sh: --interactive requires a terminal (stdin and stdout must be ttys)\n' >&2
+		return 2
+		fi
+	if ((interactive)); then
+		ianimate=$animon
+		interactiveload "$fmt" "$depth" "${files[@]}"
+		if ((iloaded == 0)); then  
+			return 1
+			fi
+		runinteractive
+			rc=$?
+		if ((ifailures > 0)); then
+			return 1
+		fi  
+		return $rc
+	fi
 
+	trap cleanupcursor EXIT
+	trap 'exit 130' INT TERM
 
+	for path in "${files[@]}"; do
+		if [[ ! -e $path ]]; then  
+			failures=$((failures + 1))  
+			printf '%s[error] file not found : %s%s\n' "$cerror" "$path" "$creset" >&2
+			continue  
+		fi
+			if [[ ! -f $path || ! -r $path ]]; then
+			failures=$((failures + 1))
+			printf '%s[error]%s: not a readble file%s\n' "$cerror" "$path" "$creset" >&2
+			continue
+		fi
+		content=$(<"$path")
+		contentdup=$(<"$path")
+		size=$(stat -c %s -- "$path" 2>/dev/null) || size=$(wc -c <"$path")  
+		extrabytes=$(wc -c < "$path" 2>/dev/null)
+		size=${size//[[:space:]]/}
 
+		fmtdisplay=$fmt
+		if [[ -z $fmtdisplay ]]; then
+			detectformat "$path" "$content"  
+			fmtdisplay=$detectedfmt
+			fi
 
+			resettree
+		perr=""
+			xerr=""  
+		psrc=""
+		ppos=0
+		plen=0
+		parseok=0
+			err=""
+		if [[ -z ${content//[[:space:]]/} ]]; then
+			newnode "" empty "" "" -1  
+		else
+			case $fmtdisplay in
+			json)
+				parsejson "$content"
+				parseok=$?  
+				err=$perr
+					;;
+				toml)
+					parsetoml "$content"
+				parseok=$?
+				err=$perr
+				;;  
+				xml)
+					parsexml "$content"
+					parseok=$?
+				err=$xerr
+				;;
+			yaml)
+				parseyaml "$content"
+				parseok=$?
+				err=$perr  
+				;;
+			esac
+		fi
+		if ((parseok != 0))
+		then
+				failures=$((failures + 1))
+			[[ -z $err ]] && err="parse error"  
+			printf '%s[error] %s: %s%s\n' "$cerror" "$path" "$err" "$creset" >&2
+			continue
+		fi
+  
+		renderbody
+		renderheader "$path" "$fmtdisplay" "$size" "$rcount" "$rdepth"
+		header=$banner
+		treelines=("$header" "${treelines[@]}")
 
+		if ((printedany)); then
+			printf '\n'
+		fi  
+		printedany=1
+		if ((animon)); then
+			printanimated
+			else
+				printstatic
+		fi
+		done
 
+	((failures > 0)) && return 1
+	return 0
+}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+main "$@"
 

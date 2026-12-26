@@ -1,0 +1,30 @@
+# Sample app configuration (config.yaml)
+app:
+  name: task-tracker
+  version: 1.4.0
+  debug: false
+  port: 8080
+
+server:
+  host: 0.0.0.0
+  allowed_origins:
+    - https://example.com
+    - http://localhost:3000
+
+database:
+  engine: postgres
+  name: tasks_db
+  pool:
+    min: 2
+    max: 10
+
+features:
+  - name: notifications
+    enabled: true
+  - name: exports
+    enabled: false
+
+notes: |
+  Use spaces for indentation (usually 2 spaces), never tabs.
+  Both .yaml and .yml extensions work.
+

@@ -2,5 +2,38 @@
 
 A bash script to parse TOML, YAML, XML, JSON
 
-Ship #1
-As of now no output yet, but parsing for JSON, YAML helper functions work
+Outputs in a navigable tree form\
+This is all in a single bash file to prevent unecessarily complicated file trees that i cannot keep track of
+
+![demo with toml](toml.png)
+demo with toml
+
+
+## HOW TO RUN
+
+Made in bash, requires bash to run\
+This has 4 separate file types that can be parsed\
+Download the latest parser.sh release, then go to the same directory and run\
+`./parser.sh /path/to/<file you want to parse>.toml or yaml or xml or json`
+
+There are a few flags to run it with\
+usage: parser.sh [options] <file> ...\
+options\
+-f, --format format force format of json, toml, xml or yaml\
+-i, --interactive   open intractive tree\
+	--static		force static tree for output\
+-d, --depth N		intial interactive depth, 0-20 (defualt: 3)\
+-a, --no-animation	disable animations (alias: --instant)\
+	--speed N		animation speed multiplier (default: 1.0)\
+	--color mode	auto, always or never (defualt: auto)\
+	--no-color		shortcut for --color never\
+-h, --help			show this help\
+
+
+
+
+future plans to improve are to have different color themes, different formats other than a tree
+
+## AI USAGE DECLARATION
+
+i used ai on this for generating test files and debug logs (/debug dir was not pushed for this reason)

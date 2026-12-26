@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<catalog>
+   <book id="bk101" category="programming">
+      <author>Gambardella, Matthew</author>
+      <title>XML Developer's Guide</title>
+      <price currency="USD">44.95</price>
+      <publish_date>2000-10-01</publish_date>
+      <description>An in-depth look at creating applications with XML.</description>
+   </book>
+   <book id="bk102" category="fantasy">
+      <author>Ralls, Kim</author>
+      <title>Midnight Rain</title>
+      <price currency="USD">5.95</price>
+      <publish_date>2000-12-16</publish_date>
+      <description>A former architect battles corporate zombies in an evil sorceress's world.</description>
+   </book>
+</catalog>
+

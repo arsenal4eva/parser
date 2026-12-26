@@ -1,0 +1,29 @@
+{
+  "id": 101,
+  "user": {
+    "name": "Alex Tan",
+    "email": "alex.tan@example.com",
+    "isActive": true,
+    "lastLogin": null
+  },
+  "address": {
+    "street": "10 Tanglin Road",
+    "city": "Singapore",
+    "postalCode": "247908"
+  },
+  "orders": [
+    {
+      "orderId": "ORD-8841",
+      "total": 48.5,
+      "currency": "SGD",
+      "items": ["Coffee Beans", "Mug"]
+    },
+    {
+      "orderId": "ORD-8902",
+      "total": 120.0,
+      "currency": "SGD",
+      "items": ["Desk Lamp"]
+    }
+  ]
+}
+
