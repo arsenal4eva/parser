@@ -9,6 +9,9 @@ This is all in a single bash file to prevent unecessarily complicated file trees
 demo with toml
 
 
+### Requirements
+Bash, wget and a terminal interface
+
 ## HOW TO RUN
 
 Made in bash, requires bash to run\
