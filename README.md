@@ -13,8 +13,11 @@ demo with toml
 
 Made in bash, requires bash to run\
 This has 4 separate file types that can be parsed\
-Download the latest parser.sh release, then go to the same directory and run\
-`./parser.sh /path/to/<file you want to parse>.toml or yaml or xml or json`
+
+Run:\
+`curl -fsSL https://raw.githubusercontent.com/arsenal4eva/parser/main/install.sh | bash`\
+After it is installed, use\
+`bash/parser.sh /path/to/<file you want to parse>.toml or yaml or xml or json`
 
 There are a few flags to run it with\
 usage: parser.sh [options] <file> ...\
