@@ -29,6 +29,8 @@ options\
 	--no-color		shortcut for --color never\
 -h, --help			show this help\
 
+YAML note: yes, no, on and off are treated as booleans (YAML 1.1 style), unlike the YAML 1.2 core schema where they are strings.\
+
 
 
 
@@ -37,3 +39,4 @@ future plans to improve are to have different color themes, different formats ot
 ## AI USAGE DECLARATION
 
 i used ai on this for generating test files and debug logs (/debug dir was not pushed for this reason)
+chatgpt was used to help find bugs

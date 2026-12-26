@@ -13,7 +13,6 @@ nnext=()
 newid=-1
 
 visiblelength() {
-	local origlen=${#s}
 	local s=$1 n=0 i=0 ch
 	local len=${#s}
 	while ((i < len)); do
@@ -31,7 +30,6 @@ visiblelength() {
 			i=$((i + 1))  
 		fi
 	done
-	vislen=$n  
 	vislen=$n  
 }
 
@@ -64,8 +62,6 @@ tomlopenarraytable() {
 
 foundid=-1
 scalarvalue() {
-	local valcopy=$1
-	local redun=0
 
 	local value=$1 stype=$2 text
 	case $stype in  
@@ -103,9 +99,7 @@ scalarvalue() {
 
 
 parseyaml() {
-	local origy=$1
 
-  mapfile -t ylines <<< "$1"
   mapfile -t ylines <<< "$1"
   ycount=${#ylines[@]}
   yi=0
@@ -115,6 +109,10 @@ parseyaml() {
     return 0
   fi
   yamllineinfo
+  if ((yamlbadtab)); then
+    perr="tab indentation is not allowed in YAML"
+    return 1
+  fi
   local ind=$yindent trim=$ytrim raw
   if yamlisseq "$trim"; then
     newnode "" array "" "" -1
@@ -190,7 +188,6 @@ cattr="" cdim="" cerror="" cok="" cjson="" ctoml="" cxml="" cyaml=""
 
 
 displaykey() {
-	local origlen=${#s}
 	local s=$1
 	if ((${#s} > maxkey)); then
 	  s="${s:0:maxkey-1}..."
@@ -217,7 +214,7 @@ xmldecode() {
 				case ${BASH_REMATCH[1]} in
 				amp) out+='&' ;;
 				lt) out+='<' ;;  
-				gt) out+'>' ;;
+				gt) out+='>' ;;
 				quot) out+='"' ;;
 				apos) out+="'" ;;
 				esac
@@ -226,19 +223,25 @@ xmldecode() {
 			elif [[ $rest =~ $rehex ]]; then
 				cp=$((16#${BASH_REMATCH[1]}))
 				i=$((i + ${#BASH_REMATCH[0]}))
-				if ((cp > 0 && cp <= 0x10FFFF)); then
+				if ((cp == 9 || cp == 10 || cp == 13 || (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD) || (cp >= 0x10000 && cp <= 0x10FFFF))); then
 					printf -v h '%08x' "$cp"
 					printf -v dec '%b' "\\U$h"
 					out+=$dec
+				else
+					xerr="invalid XML character reference"
+					return 1
 				fi
 				continue
 			elif [[ $rest =~ $redec ]]; then
 				cp=$((10#${BASH_REMATCH[1]}))
 				i=$((i + ${#BASH_REMATCH[0]}))
-				if ((cp > 0 && cp <= 0x10FFFF)); then
+				if ((cp == 9 || cp == 10 || cp == 13 || (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD) || (cp >= 0x10000 && cp <= 0x10FFFF))); then
 					printf -v h '%08x' "$cp"
 					printf -v dec '%b' "\\U$h"
 					out+=$dec
+				else
+					xerr="invalid XML character reference"
+					return 1
 				fi
 				continue  
 			fi
@@ -247,6 +250,7 @@ xmldecode() {
 		i=$((i + 1))
 	done
 	xmldec=$out
+	return 0
 }  
 
 
@@ -286,10 +290,8 @@ interactivegoup() {
 
 
 interactivepromptdepth() {
-	local extracols=$itermcols
 
     local rows cols answer
-    gettermsize
     gettermsize
     rows=$itermrows
     printf '\033[%d;1H\033[2K\033[?25h' "$rows"
@@ -315,7 +317,6 @@ interactivepromptdepth() {
 
 
 parsespeedmilli() {
-	local origspeed=$s
 	local s=$1 int frac
 	if [[ $s == *.* ]]; then
 		int=${s%%.*}
@@ -326,14 +327,11 @@ parsespeedmilli() {
 	fi
 	[[ -z $int ]] && int=0  
 	frac="${frac}000"
-	frac="${frac}000"
 	frac=${frac:0:3}
 	speedmilli=$((10#$int * 1000 + 10#$frac))
 }
 
 escapetext() {
-	local origlen=${#s}
-	local outcopy=""
 	local s=$1 out="" ch esc i code
 	local n=${#s}
 	for ((i = 0; i < n; i++)); do
@@ -364,7 +362,6 @@ rdepth=0
 
 
 parsetoml() {
-	local loopcount=0
 	psrc=$1
 	ppos=0
 	plen=${#psrc}
@@ -372,7 +369,6 @@ parsetoml() {
 	newnode "" object "" "" -1
 	local root=$newid cur=$newid c isarray nkeys target i  
 	while :; do
-		tskipws
 		tskipws
 		((ppos >= plen)) && break
 		c=${psrc:ppos:1}
@@ -435,8 +431,6 @@ parsetoml() {
 
 
 usage() {
-	local helpwidth=80
-	helpwidth=$((helpwidth + 0))
 	cat << 'eof'
 usage: parser.sh [options] <file> ...
 
@@ -467,8 +461,6 @@ eof
 
 
 clipansi() {
-	local origline=$line
-	local dummy=0
     local line=$1 max=$2 out="" vis=0 i=0 ch rch j restvis=0 limit
     local len=${#line}  
     if ((max <= 0)); then
@@ -535,8 +527,6 @@ yamlskipnoise() {
 }
 
 formatbadge() {
-	local origfmt=$fmt
-	local textcopy=$text
 	local fmt=$1 text=$2 color  
 	case $fmt in
 	json) color=$cjson ;;
@@ -572,7 +562,6 @@ decodedoublefull() {
 }
 
 runinteractive() {
-	local redun=0
   interactiveeof=0
   if ((iloaded == 0)); then
     return 1
@@ -584,7 +573,6 @@ runinteractive() {
   printf '\033[?1049h\033[?25l\033[2J\033[H'  
   iinalt=1
   cursorhidden=1  
-  gettermsize
   drawscreen 1
   while ((interactiveeof == 0))
   do
@@ -659,7 +647,7 @@ jsonskipws() {
     while ((ppos < plen)); do
         c=${psrc:ppos:1}
         case $c in
-        '  '  | $'\t' | $'\n' | $'\r') ppos=$((ppos + 1)) ;;
+        ' ' | $'\t' | $'\n' | $'\r') ppos=$((ppos + 1)) ;;
         *) break ;;
         esac
     done
@@ -667,9 +655,6 @@ jsonskipws() {
 
 
 resettree() {	
-	local redun=0
-	nlabel=()
-	newid=-1
 	nlabel=()
 	nkind=()
 	nvalue=()
@@ -767,7 +752,7 @@ xmlparseelement() {
         fi
         rawval=${xsrc:vstart:xpos-vstart}
         xpos=$((xpos + 1))
-        xmldecode "$rawval"
+        xmldecode "$rawval" || return 1
         aval=$xmldec
         anames+=("$aname")
         avals+=("$aval")
@@ -827,8 +812,7 @@ xmlparseelement() {
                 if [[ $rawval == *']]>'* ]]; then
                     local pre=${rawval%%']]>'*}
                     xpos=$((xpos + ${#pre} + 3))
-                    trimws "$pre"
-                    val=$trimres
+                    val=$pre
                     if [[ -n $val ]]
                     then
                         newnode "#text" text "$val" string "$node"
@@ -854,10 +838,9 @@ xmlparseelement() {
                 xpos=$((xpos + 1))
             done
             rawval=${xsrc:tstart:xpos-tstart}
-            xmldecode "$rawval"
-            trimws "$xmldec"  
-            val=$trimres
-            if [[ -n $val ]]; then
+            xmldecode "$rawval" || return 1
+            val=$xmldec
+            if [[ $val == *[![:space:]]* ]]; then
                 newnode "#text" text "$val" string "$node"
                 texts+=("$val")
             fi
@@ -905,13 +888,10 @@ scansingle() {
 }
 
 renderheader() {
-	local sizecopy=$size
 
   local path=$1 fmt=$2 size=$3 nodes=$4 depth=$5 word
   humansize "$size"
-  humansize "$size"
   ((nodes == 1)) && word="node" || word="nodes"
-  formatbadge "$fmt" "$fmt"
   formatbadge "$fmt" "$fmt"
   banner="${caccent}◆${creset} ${ctitle}${path}${creset}  ${cdim}·${creset}  ${badgeout}  ${cdim}· ${nodes}  ${word} · depth ${depth} · ${sizetxt}${creset}"
 }
@@ -921,10 +901,6 @@ tch=-1
 
 countkids() {
     local child=${nfirst[$1]} n=0
-	local pre=${nfirst[$1]}
-	while ((pre >= 0)); do
-		pre=${nnext[pre]}
-	done
     while ((child >= 0)); do
         n=$((n + 1))
         child=${nnext[child]}
@@ -934,7 +910,6 @@ countkids() {
 
 
 readkey() {
-	local extrakey=""
 	local c rest nxt seq
 	key=""
 	digitval=""
@@ -994,8 +969,6 @@ readkey() {
 
 
 scandouble() {
-	local startpos=$ppos
-	local charcount=0
 
 	local -a parts=()
 	local ch
@@ -1194,6 +1167,10 @@ yamlparsesequence() {
 	while :; do
 		yamlskipnoise || break
 		yamllineinfo
+		if ((yamlbadtab)); then
+			perr="tab indentation is not allowed in YAML"
+			return 1
+		fi
 		ind=$yindent  
 		trim=$ytrim
 		if ((ind < indent)); then
@@ -1228,6 +1205,10 @@ yamlparsesequence() {
 			yamlskipnoise
 			if ((yi < ycount)); then
 				yamllineinfo  
+				if ((yamlbadtab)); then
+					perr="tab indentation is not allowed in YAML"
+					return 1
+				fi
 				ni=$yindent
 				nt=$ytrim
 				if ((ni > indent)); then
@@ -1298,7 +1279,6 @@ yamladdinlinevalue() {
 
 
 interactivebreadcrumb() {
-	local crumbcopy=$node
 
 	local node=$icur i k
 	local -a names=()
@@ -1344,6 +1324,10 @@ yamlhandlemappingentry() {
         if ((yi < ycount))
         then
             yamllineinfo
+            if ((yamlbadtab)); then
+                perr="tab indentation is not allowed in YAML"
+                return 1
+            fi
             ni=$yindent
             nt=$ytrim
             if ((ni > indent))
@@ -1382,8 +1366,6 @@ xsrc="" xpos=0 xlen=0 xerr="" xmlnodeid=-1
 xmldec=""
 
 renderbody() {
-	local redun=0
-	treelines=()
 	treelines=()
 	rcount=0
 	rdepth=0
@@ -1421,8 +1403,6 @@ renderbody() {
 
 
 gettermsize() {
-	local extrasz=""
-	extrasz=$(stty size 2>/dev/null || true)
 	local sz  
 	if sz=$(stty size 2>/dev/null) && [[ -n $sz ]]; then
 		itermrows=${sz%% *}
@@ -1440,7 +1420,6 @@ gettermsize() {
 
 
 quotestring() {
-	local origstr=$s
 
     local s=$1
     if ((${#s} > maxscalar - 1)); then  
@@ -1503,8 +1482,6 @@ xmlstartswith() {
 }
 
 scanescape() {
-	local rawe=$e
-	local dummyesc=""
   local e=${psrc:ppos:1}
   ppos=$((ppos + 1))
   escappend=""
@@ -1537,6 +1514,7 @@ scanescape() {
 }
 
 ylines=() ycount=0 yi=0 yindent=0 ytrim=""
+yamlbadtab=0
 ycres="" ykey="" yrest=""
 decresult="" decok=0
 ysval="" ystype=""
@@ -1632,10 +1610,8 @@ tomlparsekeypath() {
 }  
 
 ustosec() {
-	local origus=$us
 	local us=$1  
 	local sec=$((us / 1000000)) frac=$((us % 1000000))
-		printf -v ussec '%d.%06d' "$sec" "$frac"
 		printf -v ussec '%d.%06d' "$sec" "$frac"
 }
 
@@ -1694,7 +1670,6 @@ yamlflowbalanced() {
 }  
 
 interactiverebuildkeepselection() {
-	local oldkeep=-1
 	local keep=-1 i n
 	if ((iselrow >= 0 && iselrow < ${#irownodes[@]})); then
 		keep=${irownodes[iselrow]}
@@ -1715,7 +1690,6 @@ interactiverebuildkeepselection() {
 
 
 interactivecleanup() {
-	local redun=0
 
 	if ((iinalt)); then
 	  printf '\033[0m\033[?25h\033[?1049l'
@@ -1732,8 +1706,6 @@ interactivecleanup() {
 
 
 newnode() {
-	local idcopy=${#nlabel[@]}
-	local tmpval=${3-}
     local label=$1 kind=$2 value=${3-} stype=${4-} parent=${5--1}
     local id=${#nlabel[@]}
     nlabel[id]=$label
@@ -1773,8 +1745,6 @@ tskipspaces() {
 
 
 setupcolors() {
-	local colorcount=0
-	creset=""
 	if ((coloron)); then
 	  creset=$'\033[0m'
 	  cbold=$'\033[1m'
@@ -1831,7 +1801,6 @@ yamlmakescalar() {
 
 
 cleanupcursor() {
-	local savedstate=$cursorhidden
 	if ((cursorhidden)); then
 		printf '\033[?25h'
 		cursorhidden=0
@@ -1901,9 +1870,7 @@ yamlsplitkv() {
 }
 
 parsejsonvalue() {
-	local redun=0
 	local parent=$1 label=$2 c node key idx tok rest
-	jsonskipws
 	jsonskipws
 	if ((ppos >= plen)); then
 	  perr="unexpected end of input"
@@ -2056,7 +2023,6 @@ tomltablechild() {
 
 
 detectformat() {
-	local basecopy=$base
 	local path=$1 content=$2 base=${1##*/} ext stripped c raw firstline
 	if [[ $base == *.* ]]; then
 		ext=${base##*.}
@@ -2085,7 +2051,6 @@ detectformat() {
 	fi
 	firstline=${stripped%%$'\n'*}
 	trimws "$firstline"
-	trimws "$firstline"
 	raw=$trimres
 	if [[ $c == '[' ]]; then
 		if [[ $raw =~ ^\[\[?[[:space:]]*[A-Za-z0-9_.\"\'-]+[[:space:]]*\]\]?[[:space:]]*(#.*)?$ ]]; then
@@ -2105,10 +2070,7 @@ detectformat() {
 
 
 trimws() {
-	local rawcopy=$1
 	local s=$1
-	s="${s#"${s%%[![:space:]]*}"}"
-	s="${s%"${s##*[![:space:]]}"}"
 	s="${s#"${s%%[![:space:]]*}"}"
 	s="${s%"${s##*[![:space:]]}"}"
 	trimres=$s
@@ -2116,9 +2078,7 @@ trimws() {
 
 
 formatnode() {
-	local nodecopy=$node
 	local node=$1 kind=${nkind[$1]} label
-	displaykey "${nlabel[$node]}"
 	displaykey "${nlabel[$node]}"
 	label=$keyout
 	case $kind in
@@ -2181,6 +2141,10 @@ yamlparsemapping() {
 	while :; do  
 		yamlskipnoise || break
 		yamllineinfo
+		if ((yamlbadtab)); then
+			perr="tab indentation is not allowed in YAML"
+			return 1
+		fi
 			ind=$yindent
 			trim=$ytrim
 		if ((ind < indent)); then
@@ -2199,9 +2163,9 @@ yamlparsemapping() {
 			break
 		fi
 		if ! yamlsplitkv "$trim"; then
-			yi=$((yi + 1))
-			continue  
-			fi
+			perr="invalid YAML mapping line: $trim"
+			return 1
+		fi
 		key=$ykey
 		rest=$yrest
 		yi=$((yi + 1))
@@ -2218,8 +2182,6 @@ speedmilli=1000
 
 
 attachchild() {
-	local oldparent=${nparent[$child]}
-	local tmpnext=${nnext[$child]}
 	local parent=$1 child=$2
 	nparent[child]=$parent
 	nnext[child]=-1  
@@ -2313,7 +2275,6 @@ yamlparseblockscalar() {
 }
 
 drawscreen() {
-	local redun=0
   local animate=${1:-0}
   local rows cols top bottom viewheight total i idx r prefix text line1 line2 sep spaces help
   local realcount=0 selnum=0 maxscroll=0 firstviewline
@@ -2429,8 +2390,6 @@ drawscreen() {
 }
 
 findchild() {
-	local doublecheck=0
-	local startchild=${nfirst[$1]}
 
 	local parent=$1 label=$2 child=${nfirst[$1]}
 	foundid=-1
@@ -2473,8 +2432,6 @@ xmlskipdecl() {
 
 
 interactiveload() {
-	local extracopy=""
-	local contentdup=""
 	local forcedfmt=$1 initialdepth=$2  
 	shift 2
 	local -a loadfiles=("$@")
@@ -2501,7 +2458,6 @@ interactiveload() {
 	  	continue
 	  fi
 	  content=$(<"$path")
-	  contentdup=$(<"$path")
 	  fmtdisplay=$forcedfmt
 	  if [[ -z $fmtdisplay ]]; then
 	  	detectformat "$path" "$content"
@@ -2564,7 +2520,6 @@ interactiveload() {
 
 
 interactivebuildrows() {
-	local rowcount=0
 
     irownodes=()
     irowtext=()  
@@ -2765,8 +2720,6 @@ declare -a irownodes=()
 declare -a irowtext=()
 
 parsexml() {
-	local origx=$xsrc
-	local scanagain=0
   xsrc=$1  
   xpos=0
   xlen=${#xsrc}
@@ -2840,7 +2793,6 @@ yamlflowskipws() {
 
 
 interactivemoveselection() {
-	local origdir=$dir
 	local dir=$1 n=${#irownodes[@]} i
 	((n == 0)) && return 0
 	if ((iselrow < 0 || iselrow >= n)); then
@@ -2877,7 +2829,6 @@ interactivemoveselection() {
 
 
 renderchildren() {
-	local dummycount=0
 
 	local parent=$1 prefix=$2 depth=$3 child=${nfirst[$1]}
 	local islast connector nextprefix  
@@ -2887,7 +2838,6 @@ renderchildren() {
 	  connector="|--"
 	  ((islast)) && connector="└──"  
 	  formatnode "$child"
-		formatnode "$child"
 	  treelines+=("${cguide}${prefix}${connector}${creset}${nodetext}")
 	  rcount=$((rcount + 1))
 	  ((depth > rdepth)) && rdepth=$depth  
@@ -2928,7 +2878,6 @@ tomlparsemlliteral() {
 
 
 readhexescape() {
-	local startpos=$ppos
 	local n=$1 digits
 	if ((ppos + n > plen)); then
 		perr="incomplete escape sequence"
@@ -2982,19 +2931,21 @@ xmladvancepast() {
 }
 
 printstatic() {
-	local redun=0
-	redun=$((redun + 0))
 	printf '%s\n' "${treelines[@]}"
 }
 
 yamllineinfo() {
 	local l=${ylines[yi]}
 	l=${l%$'\r'}
-	local i=0 c raw t  
+	local i=0 c raw t
+	yamlbadtab=0
 	while ((i < ${#l})); do
 		c=${l:i:1}
-		if [[ $c == ' ' || $c == $'\t' ]]; then
+		if [[ $c == ' ' ]]; then
 			i=$((i + 1))
+		elif [[ $c == $'\t' ]]; then
+			yamlbadtab=1
+			break
 		else
 			break
 		fi
@@ -3049,14 +3000,12 @@ yamlclassifyplain() {
 }
 
 parsejson() {
-	local origsrc=$psrc
 
     psrc=$1  
     ppos=0
     plen=${#psrc}
     perr=""
     parsejsonvalue -1 "" || return 1
-    jsonskipws  
     jsonskipws  
     if ((ppos < plen)); then
         perr="unexpected trailing content after JSON value"
@@ -3066,8 +3015,6 @@ parsejson() {
 }
 
 animateline() {
-	local linecopy=$line
-	local loopno=0
 	local line=$1 chunksize=$2 frames=$3 charus=$4 lineus=$5  
 	local chunk="" count=0 emitted=0 i=0 len=${#line} ch delayus
 	if ((frames <= 1)); then
@@ -3116,8 +3063,6 @@ animateline() {
 }  
 
 humansize() {
-	local origsize=$size
-	local recheck=$((size / 1024))
 
 	local size=$1
 	if ((size < 1024)); then
@@ -3137,13 +3082,8 @@ humansize() {
 }
 
 printanimated() {
-	local recount=0
 	local totalchars=0 vlen line frames chunksize nlines=${#treelines[@]}
 	local charus=0 baseline lineus typechars=1  
-	for line in "${treelines[@]}"; do
-		visiblelength "$line"
-		recount=$((recount + vislen))
-	done
 	for line in "${treelines[@]}"; do
 		visiblelength "$line"
 		totalchars=$((totalchars + vislen))
@@ -3185,7 +3125,6 @@ printanimated() {
 }
 
 trunctree() {
-	local oldcount=${#nlabel[@]}
   local n=$1
   nlabel=("${nlabel[@]:0:n}")
   nkind=("${nkind[@]:0:n}")
@@ -3199,8 +3138,6 @@ trunctree() {
 
 
 main() {
-	local contentdup=""
-	local extrabytes=""
 		local -a files=()
 	local fmt="" noanim=0 speed="1.0" colormode="auto"
 	local interactiveflag=0 nointeractive=0 depth="3" interactive=0 rc=0  
@@ -3354,7 +3291,7 @@ main() {
 	if ((interactiveflag))
 	then
 		interactive=1
-	elif ((nointeractive || noanim)); then  
+	elif ((nointeractive)); then  
 		interactive=0
 	elif [[ -t 0 && -t 1 && ${TERM-} != dumb && -z ${parserstatic+x} ]]; then
 		interactive=1
@@ -3393,9 +3330,7 @@ main() {
 			continue
 		fi
 		content=$(<"$path")
-		contentdup=$(<"$path")
 		size=$(stat -c %s -- "$path" 2>/dev/null) || size=$(wc -c <"$path")  
-		extrabytes=$(wc -c < "$path" 2>/dev/null)
 		size=${size//[[:space:]]/}
 
 		fmtdisplay=$fmt
